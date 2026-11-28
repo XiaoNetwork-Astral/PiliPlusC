@@ -19,13 +19,19 @@ typedef OnReport = Future<LoadingState> Function(
   bool banUid,
 );
 
+/// 「将内容加入屏蔽词」勾选后的回调，参数是去掉首尾空白的内容
+typedef OnKeywordBlock = void Function(String text);
+
 Future<void> autoWrapReportDialog(
   BuildContext context,
   Map<String, Map<int, String>> options,
   OnReport onReport, {
   ValueGetter<int>? mid,
   VoidCallback? onRemove,
-  VoidCallback? onLocalBlock,
+  String banUidText = '拉黑该用户',
+  String? keywordText,
+  OnKeywordBlock? onAddKeyword,
+  bool showLocalBlock = true,
   String? reportUrl,
   ReasonCheck withContent = _kReportCheck,
   ReasonCheck contentRequired = _kReportCheck,
@@ -33,6 +39,9 @@ Future<void> autoWrapReportDialog(
   int? reasonType;
   String? reasonDesc;
   bool banUid = false;
+  bool addKeyword = false;
+  final keyword = keywordText?.trim() ?? '';
+  final hasKeyword = keyword.isNotEmpty;
   late final key = GlobalKey<FormFieldState<String>>();
 
   bool isWithContent = withContent(reasonType);
@@ -132,26 +141,34 @@ Future<void> autoWrapReportDialog(
               ),
             ),
           ),
-          if (mid != null)
+          if (mid != null || hasKeyword)
             Padding(
               padding: const EdgeInsets.only(left: 14, top: 6),
-              child: CheckBoxText(
-                text: '拉黑该用户',
-                onChanged: (value) => banUid = value,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (mid != null)
+                    CheckBoxText(
+                      text: banUidText,
+                      onChanged: (value) => banUid = value,
+                    ),
+                  if (hasKeyword)
+                    CheckBoxText(
+                      text: '将内容加入屏蔽词',
+                      onChanged: (value) => addKeyword = value,
+                    ),
+                ],
               ),
             ),
         ],
       ),
       actions: [
-        if (mid != null)
+        if (mid != null && showLocalBlock)
           TextButton(
             onPressed: () {
               Get.back();
-              if (onLocalBlock != null) {
-                onLocalBlock();
-              } else {
-                Pref.setBlackMid(mid());
-              }
+              Pref.setBlackMid(mid());
               onRemove?.call();
             },
             child: const Text('本地屏蔽'),
@@ -171,6 +188,9 @@ Future<void> autoWrapReportDialog(
             }
             SmartDialog.showLoading();
             try {
+              if (addKeyword && hasKeyword) {
+                onAddKeyword?.call(keyword);
+              }
               final res = await onReport(
                 reasonType!,
                 isWithContent ? reasonDesc : null,

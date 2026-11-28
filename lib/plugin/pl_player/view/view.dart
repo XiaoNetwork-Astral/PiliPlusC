@@ -2523,6 +2523,9 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                     context,
                     extra: extra,
                     ctr: plPlayerController,
+                    text: item.content is SpecialDanmakuContentItem
+                        ? null
+                        : item.content.text,
                   ),
                 ),
               if (seekOffset != null)

@@ -68,7 +68,9 @@ class RuleEngine {
 
 /// 某个范围规则的只读快照，见 [RuleEngine.snapshot]
 ///
-/// 命中时自动写入屏蔽历史，同一内容的重复命中由记录入口去重与限速。
+/// [matchText]、[userBlocked]、[hashBlocked] 命中时自动写入屏蔽历史，同一内容
+/// 的重复命中由记录入口去重与限速；[wouldMatchText]、[wouldBlockHash] 只判断
+/// 不记录，用于处理屏幕上已经显示过的内容。
 class RuleSnapshot {
   const RuleSnapshot._(this._scope, this._text, this._users);
 
@@ -86,6 +88,14 @@ class RuleSnapshot {
     if (rule == null) return false;
     _record(rule, text, detail);
     return true;
+  }
+
+  /// 与 [matchText] 匹配口径相同，但不写屏蔽历史
+  ///
+  /// 用于屏幕上已经显示过的内容：那时用户已经看到，不该再记一条屏蔽历史。
+  bool wouldMatchText(String text) {
+    if (text.isEmpty) return false;
+    return _text?.firstMatch(text) != null;
   }
 
   /// [text] 是命中的内容，拿不到时记录 UID
@@ -116,6 +126,12 @@ class RuleSnapshot {
       detail,
     );
     return true;
+  }
+
+  /// 与 [hashBlocked] 匹配口径相同，但不写屏蔽历史
+  bool wouldBlockHash(String midHash) {
+    if (midHash.isEmpty) return false;
+    return _users?.ruleOfHash(midHash) != null;
   }
 
   void _record(

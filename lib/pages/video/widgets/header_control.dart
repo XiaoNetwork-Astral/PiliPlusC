@@ -274,17 +274,43 @@ class HeaderControl extends StatefulWidget {
     );
   }
 
+  /// 把弹幕文本加为只作用于弹幕的关键词规则
+  static void _blockDanmakuKeyword(String text) {
+    final content = text.trim();
+    if (content.isEmpty) return;
+    RuleStore.instance.add(
+      FilterRule(
+        id: FilterRule.stableId(
+          type: RuleType.keyword,
+          scopes: const {RuleScope.danmaku},
+          content: content,
+        ),
+        type: RuleType.keyword,
+        content: content,
+        scopes: const {RuleScope.danmaku},
+      ),
+    );
+  }
+
+  /// [text] 是弹幕的纯文本，特殊弹幕或空文本传 null
   static Future<void> reportDanmaku(
     BuildContext context, {
     required VideoDanmaku extra,
     required PlPlayerController ctr,
+    String? text,
   }) {
     if (Accounts.main.isLogin) {
       return autoWrapReportDialog(
         context,
-        // 弹幕只有发送者哈希没有 UID，这里的 mid 只用来显示"拉黑"与"本地屏蔽"
+        // 弹幕只有发送者哈希没有 UID，这里的 mid 只用来显示「屏蔽发送者」
         mid: () => 0,
-        onLocalBlock: () => _blockDanmakuSender(extra.mid),
+        showLocalBlock: false,
+        banUidText: '屏蔽发送者',
+        keywordText: text?.trim() ?? '',
+        onAddKeyword: (value) {
+          _blockDanmakuKeyword(value);
+          DanmakuFilterHttp.danmakuFilterAdd(filter: value, type: 0);
+        },
         ReportOptions.danmakuReport,
         withContent: ReportOptions.danmakuReportCheck,
         contentRequired: ReportOptions.danmakuReportCheck,
@@ -1652,6 +1678,9 @@ class HeaderControlState extends State<HeaderControl>
                     context,
                     extra: extra,
                     ctr: plPlayerController,
+                    text: item.content is SpecialDanmakuContentItem
+                        ? null
+                        : item.content.text,
                   ),
                   icon: const Icon(CustomIcons.player_dm_tip_back),
                 ),

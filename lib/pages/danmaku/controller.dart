@@ -6,6 +6,7 @@ import 'package:PiliPlus/grpc/dm.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/cognitive_filter/filter_surface.dart';
 import 'package:PiliPlus/models/cognitive_filter/rule_scope.dart';
+import 'package:PiliPlus/pages/danmaku/danmaku_model.dart';
 import 'package:PiliPlus/pages/danmaku/judge_context.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
@@ -17,6 +18,7 @@ import 'package:PiliPlus/utils/cognitive_filter/rule_store.dart';
 import 'package:PiliPlus/utils/danmaku_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
+import 'package:canvas_danmaku/canvas_danmaku.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:path/path.dart' as path;
 
@@ -86,6 +88,66 @@ class PlDanmakuController {
                 )),
       );
     }
+    _removeOnScreenDanmaku(snap);
+  }
+
+  /// 把屏幕上已经显示的弹幕也按新规则移除
+  ///
+  /// 这些弹幕用户已经看到，不写屏蔽历史。滚动与高级弹幕必须真正从列表移除：
+  /// 暂停时画笔只在列表长度变化时重绘，只标记 expired 会一直留在画面上。
+  void _removeOnScreenDanmaku(RuleSnapshot snap) {
+    final controller = _plPlayerController.danmakuController;
+    if (controller == null) return;
+
+    bool blocked(DanmakuItem<DanmakuExtra> item) {
+      if (item.content.selfSend) return false;
+      final extra = item.content.extra;
+      return extra is VideoDanmaku &&
+          (snap.wouldBlockHash(extra.mid) ||
+              snap.wouldMatchText(item.content.text));
+    }
+
+    var changed = false;
+
+    for (final list in controller.scrollDanmaku) {
+      final length = list.length;
+      list.removeWhere((item) {
+        if (!blocked(item)) return false;
+        item
+          ..expired = true
+          ..dispose();
+        return true;
+      });
+      if (list.length != length) changed = true;
+    }
+
+    final special = controller.specialDanmaku;
+    final specialLength = special.length;
+    special.removeWhere((item) {
+      if (!blocked(item)) return false;
+      item
+        ..expired = true
+        ..dispose();
+      return true;
+    });
+    if (special.length != specialLength) changed = true;
+
+    // 顶部/底部弹幕每个轨道只有一个槽位，置空即可让静态画笔重绘
+    final staticItems = controller.staticDanmaku;
+    for (var i = 0; i < staticItems.length; i++) {
+      final item = staticItems[i];
+      if (item == null || !blocked(item)) continue;
+      item
+        ..expired = true
+        ..dispose();
+      staticItems[i] = null;
+      changed = true;
+    }
+
+    if (!changed) return;
+
+    // 选项没有变化，但 updateOption 末尾会刷新两个 ValueNotifier，暂停时也能重绘
+    controller.updateOption(controller.option);
   }
 
   Future<void> queryDanmaku(int segmentIndex) async {
