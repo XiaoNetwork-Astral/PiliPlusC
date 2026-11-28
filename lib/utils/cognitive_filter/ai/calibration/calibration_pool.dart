@@ -11,10 +11,11 @@ class CalibrationPool {
   CalibrationPool({
     required JudgeCacheStore store,
     required this.isBlockedForUpload,
-    this.capacity = 400,
+    int capacity = 400,
     this.minScore = 0.5,
     DateTime Function()? now,
   }) : _store = store,
+       _capacity = capacity < 1 ? 1 : capacity,
        _now = now ?? DateTime.now;
 
   /// 落盘格式版本，结构为 `{"v":1,"next":N,"items":[...]}`。
@@ -25,8 +26,15 @@ class CalibrationPool {
   /// 不外传判定，返回 true 的内容不进入池
   final bool Function(String text) isBlockedForUpload;
 
+  int _capacity;
+
   /// 池容量上限，达到后不再收新内容
-  final int capacity;
+  int get capacity => _capacity;
+
+  /// 运行时调整容量；调低到现有条数之下时不删已有内容，只停止再收新内容
+  set capacity(int value) {
+    _capacity = value < 1 ? 1 : value;
+  }
 
   /// 进入池的最低得分
   final double minScore;

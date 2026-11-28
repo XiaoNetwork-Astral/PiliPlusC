@@ -23,6 +23,21 @@ bool _should({
 );
 
 void main() {
+  group('是否收集', () {
+    test('后台开关关掉时不收', () {
+      expect(shouldCollect(autoEnabled: false, hasKey: true), isFalse);
+      expect(shouldCollect(autoEnabled: false, hasKey: false), isFalse);
+    });
+
+    test('没有整理接口的密钥时不收', () {
+      expect(shouldCollect(autoEnabled: true, hasKey: false), isFalse);
+    });
+
+    test('开关打开且有密钥时收集', () {
+      expect(shouldCollect(autoEnabled: true, hasKey: true), isTrue);
+    });
+  });
+
   test('全部条件满足才整理', () {
     expect(_should(), isTrue);
   });

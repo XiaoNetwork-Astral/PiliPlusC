@@ -162,6 +162,8 @@ class CalibrationService {
         store: FileJudgeCacheStore(path.join(directory, _bankFileName)),
       );
       await pool.load();
+      // 加载期间设置页可能改过上限，按最新的设置再对一次
+      pool.capacity = Pref.cfCalibPoolCap;
       await bank.load();
       _pool = pool;
       _bank = bank;
@@ -190,7 +192,10 @@ class CalibrationService {
   /// 每次判定都取当前版本的检查器，规则改动后立即生效
   bool _isBlockedForUpload(String text) => guard.matches(text);
 
-  /// 静默收集一条内容；没填整理接口的密钥时不收，不抛异常
+  /// 静默收集一条内容；后台开关关闭或没填整理接口的密钥时不收，不抛异常
+  ///
+  /// 开关关闭只是不再往池里加新内容，池里已有的内容仍然保留，
+  /// 手动整理照常使用
   void collect({
     required FilterSurface surface,
     required String text,
@@ -200,7 +205,10 @@ class CalibrationService {
     String source = '',
   }) {
     try {
-      if (Pref.cfLlmApiKey.trim().isEmpty) {
+      if (!shouldCollect(
+        autoEnabled: Pref.cfCalibAuto,
+        hasKey: Pref.cfLlmApiKey.trim().isNotEmpty,
+      )) {
         return;
       }
       final pool = _pool;
@@ -379,6 +387,16 @@ class CalibrationService {
       stop();
     }
     unawaited(_maybeAutoOrganize());
+  }
+
+  /// 设置页改过收集池上限后，把上限同步到正在用的池
+  ///
+  /// 还没初始化时不用管，[init] 会按最新的设置新建收集池
+  void syncPoolCapacity() {
+    final pool = _pool;
+    if (pool != null) {
+      pool.capacity = Pref.cfCalibPoolCap;
+    }
   }
 
   /// 题库里现在有多少道题，还没初始化时为 0
@@ -803,12 +821,41 @@ class CalibrationService {
     return best;
   }
 
-  /// 清空收集池与题库，并让各内置类别回到跟随总敏感度
+  /// 清空收集池与题库，并让各内置类别回到默认门槛
   Future<void> reset() async {
     _flushTimer?.cancel();
     _flushTimer = null;
     _lastFailedPoolSize = 0;
     await init();
+    await _clearStores();
+    CognitiveFilterConfig.clearCategoryThresholds();
+    _bumpRevision();
+  }
+
+  /// 删除已收集的池内容与题库，不动各类别的门槛
+  ///
+  /// 先停掉正在跑的一轮并等它收尾，免得收尾时又把内容写回池里；
+  /// 题库里手动整理出的题也一起删掉
+  Future<void> clearCollected() async {
+    stop();
+    final active = _activeRound;
+    if (active != null) {
+      try {
+        await active;
+      } catch (_) {
+        // 停手导致的失败不处理，这一轮的收尾已经跑完
+      }
+    }
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    _lastFailedPoolSize = 0;
+    await init();
+    await _clearStores();
+    _bumpRevision();
+  }
+
+  /// 清空并落盘收集池与题库；落盘失败时内存已经清空，下次仍会覆盖
+  Future<void> _clearStores() async {
     try {
       final pool = _pool;
       if (pool != null) {
@@ -827,8 +874,6 @@ class CalibrationService {
     } catch (_) {
       // 落盘失败时内存已经清空，下次仍会覆盖
     }
-    CognitiveFilterConfig.clearCategoryThresholds();
-    _bumpRevision();
   }
 
   void _scheduleFlush() {

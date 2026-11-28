@@ -196,6 +196,97 @@ void main() {
     });
   });
 
+  group('运行时调整容量', () {
+    test('容量调高后重新开始收新内容', () {
+      final pool = _build(MemoryJudgeCacheStore(), capacity: 2);
+      expect(pool.add(text: 'a', surface: '动态', score: 0.6), isTrue);
+      expect(
+        pool.add(text: 'b', surface: '动态', score: 0.6, source: '甲'),
+        isTrue,
+      );
+      expect(pool.isFull, isTrue);
+      expect(
+        pool.add(text: 'c', surface: '动态', score: 0.6, source: '乙'),
+        isFalse,
+      );
+
+      pool.capacity = 3;
+      expect(pool.capacity, 3);
+      expect(pool.isFull, isFalse);
+      expect(
+        pool.add(text: 'c', surface: '动态', score: 0.6, source: '乙'),
+        isTrue,
+      );
+      expect(pool.length, 3);
+    });
+
+    test('容量调低到现有条数之下时保留已有内容，只停止新增', () {
+      final pool = _build(MemoryJudgeCacheStore(), capacity: 5);
+      for (var i = 0; i < 5; i++) {
+        expect(
+          pool.add(text: '内容$i', surface: '动态', score: 0.6, source: '来源$i'),
+          isTrue,
+        );
+      }
+      expect(pool.length, 5);
+
+      pool.capacity = 2;
+      expect(pool.capacity, 2);
+      expect(pool.isFull, isTrue);
+      expect(pool.length, 5);
+      expect(
+        pool.add(text: '新的', surface: '动态', score: 0.6, source: '新来源'),
+        isFalse,
+      );
+
+      // 已有条目仍然能更新分数，即使池已经超出容量
+      expect(pool.add(text: '内容0', surface: '动态', score: 0.9), isFalse);
+      expect(pool.items.first.score, 0.9);
+      expect(pool.length, 5);
+    });
+
+    test('容量不会低于 1', () {
+      final pool = _build(MemoryJudgeCacheStore(), capacity: 5);
+      pool.capacity = 0;
+      expect(pool.capacity, 1);
+      pool.capacity = -3;
+      expect(pool.capacity, 1);
+      expect(pool.add(text: 'a', surface: '动态', score: 0.6), isTrue);
+      expect(pool.isFull, isTrue);
+    });
+
+    test('同一来源的上限跟着当前容量走', () {
+      final pool = _build(MemoryJudgeCacheStore(), capacity: 400);
+      expect(pool.maxPerSource, 40);
+      for (var i = 0; i < 20; i++) {
+        expect(
+          pool.add(text: '同源$i', surface: '弹幕', score: 0.6, source: '视频'),
+          isTrue,
+        );
+      }
+
+      pool.capacity = 200;
+      expect(pool.maxPerSource, 20);
+      expect(
+        pool.add(text: '同源20', surface: '弹幕', score: 0.6, source: '视频'),
+        isFalse,
+      );
+
+      pool.capacity = 100;
+      expect(pool.maxPerSource, 10);
+      pool.capacity = 50;
+      expect(pool.maxPerSource, 10);
+
+      // 容量调回去后同一个来源又能继续收
+      pool.capacity = 400;
+      expect(pool.maxPerSource, 40);
+      expect(
+        pool.add(text: '同源20', surface: '弹幕', score: 0.6, source: '视频'),
+        isTrue,
+      );
+    });
+  });
+
   test('removeIds 与 clear', () {
     final pool = _build(MemoryJudgeCacheStore());
     pool.add(text: 'a', surface: '动态', score: 0.6);

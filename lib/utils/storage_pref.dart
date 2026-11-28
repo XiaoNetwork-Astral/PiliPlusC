@@ -1658,6 +1658,20 @@ abstract final class Pref {
   static set cfCalibAuto(bool value) =>
       _setting.put(SettingBoxKey.cfCalibAuto, value);
 
+  /// 校准向导收集池的条数上限，达到后不再收新内容；读取时钳到 100 到 2000
+  static int get cfCalibPoolCap {
+    final value = _setting.get(SettingBoxKey.cfCalibPoolCap);
+    if (value is num && value.isFinite) {
+      return value.toInt().clamp(100, 2000).toInt();
+    }
+    return 400;
+  }
+
+  static set cfCalibPoolCap(int value) => _setting.put(
+    SettingBoxKey.cfCalibPoolCap,
+    value.clamp(100, 2000).toInt(),
+  );
+
   /// 校准向导的题库上限，达到后暂停后台自动整理；读取时钳到 10 到 500
   static int get cfCalibBankCap {
     final value = _setting.get(SettingBoxKey.cfCalibBankCap);

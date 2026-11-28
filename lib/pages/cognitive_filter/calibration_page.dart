@@ -139,6 +139,7 @@ class _CalibrationPageState extends State<CalibrationPage> {
     final confirmed = await showConfirmDialog(
       context: context,
       title: const Text('确定重置校准数据？'),
+      content: const Text('已收集的内容、题目和各类别门槛都会回到初始状态'),
     );
     if (!confirmed || !mounted) return;
     await CalibrationService.instance.reset();

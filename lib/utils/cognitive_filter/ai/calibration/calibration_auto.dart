@@ -27,6 +27,12 @@ int calibrationNeededQuestions(int room) {
       : calibrationMinQuestions;
 }
 
+/// 是否把一条内容收进收集池
+///
+/// 后台开关关掉或没填整理接口的密钥时都不收；池里已有的内容保持不动
+bool shouldCollect({required bool autoEnabled, required bool hasKey}) =>
+    autoEnabled && hasKey;
+
 /// 后台开关关掉时，是否要把正在跑的后台一轮硬停
 ///
 /// 只停后台轮；用户自己点“开始校准”发起的一轮不受开关影响

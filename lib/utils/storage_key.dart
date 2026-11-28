@@ -323,6 +323,7 @@ abstract final class SettingBoxKey {
       cfLlmUsageInputTokens = 'cfLlmUsageInputTokens',
       cfLlmUsageOutputTokens = 'cfLlmUsageOutputTokens',
       cfCalibAuto = 'cfCalibAuto',
+      cfCalibPoolCap = 'cfCalibPoolCap',
       cfCalibBankCap = 'cfCalibBankCap',
       cfGuardRules = 'cfGuardRules';
 }
