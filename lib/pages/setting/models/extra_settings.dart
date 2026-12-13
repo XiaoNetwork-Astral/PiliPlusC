@@ -35,10 +35,10 @@ import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/update.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:get/get.dart';
 import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
 import 'package:material_ui/material_ui.dart' hide RefreshIndicator;
@@ -102,8 +102,9 @@ List<SettingsModel> get extraSettings => [
   ),
   if (Platform.isAndroid)
     getSaveImgPathModel(
-      title: '图片 保存路径',
+      title: '图片&截图 保存路径',
       imgPathKey: SettingBoxKey.imageSavePath,
+      screenshotPathKey: SettingBoxKey.saveScreenshotPath,
       suffix: 'bili',
     ),
   const SwitchModel(
@@ -531,9 +532,8 @@ Future<void> _showAndroidDownPathDialog(
       value: downloadPath,
       values: values,
       title: '选择缓存路径存储位置',
-      subtitleBuilder: (_, index) => _VideoCachePathSubtitle(
-        dirPath: values[index].$1,
-      ),
+      subtitleBuilder: (_, _, dirPath) =>
+          _VideoCachePathSubtitle(dirPath: dirPath),
     ),
   );
   if (selected == null || selected == downloadPath) return;

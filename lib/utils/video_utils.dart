@@ -11,7 +11,8 @@ import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 
 abstract final class VideoUtils {
   static CDNService cdnService = Pref.defaultCDNService;
-  static String? customCDNUrl = Pref.customCDNUrl;
+  /// 自定义 CDN 节点，启动后由 main 从 Pref 恢复；运行期由设置页写入
+  static String? customCDNUrl;
   static String? liveCdnUrl = Pref.liveCdnUrl;
   static bool disableAudioCDN = Pref.disableAudioCDN;
 
@@ -92,6 +93,17 @@ abstract final class VideoUtils {
 
     if (customHost == null && defaultCDNService == CDNService.baseUrl) {
       return urls.first;
+    }
+
+    if (defaultCDNService == CDNService.akamai &&
+        !(isAudio && disableAudioCDN)) {
+      // Akamai URLs have their own signature (e.g. hdnts). Replacing another
+      // CDN's host preserves the wrong signature and results in HTTP 403.
+      // Keep the API-provided URL intact, including its encoded query string.
+      return urls.firstWhere(
+        (url) => Uri.tryParse(url)?.host == CDNService.akamai.host,
+        orElse: () => urls.first,
+      );
     }
 
     String? mcdnTf;
@@ -249,7 +261,7 @@ abstract final class VideoUtils {
       orElse: () => targetQaVideoList.first,
     );
 
-    return (targetQuality, targetFormat, targetDecode, targetVideo);
+    return (targetVideo.id, targetFormat, targetDecode, targetVideo);
   }
 
   static AudioItem findTargetAudio(

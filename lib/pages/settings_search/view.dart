@@ -6,7 +6,6 @@ import 'package:PiliPlus/pages/search/controller.dart' show DebounceStreamState;
 import 'package:PiliPlus/pages/setting/common_setting.dart';
 import 'package:PiliPlus/pages/settings_search/search_entries.dart';
 import 'package:PiliPlus/pages/settings_search/search_jump.dart';
-import 'package:PiliPlus/utils/extension/size_ext.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -100,7 +99,7 @@ class _SettingsSearchPageState
 
   void _onTap(SettingsSearchEntry item) {
     final type = item.type;
-    if (!MediaQuery.sizeOf(context).isPortrait && type != null) {
+    if (!MediaQuery.isPortraitOf(context) && type != null) {
       Get.back(
         result: SettingsSearchJump(type: type, title: item.title),
       );

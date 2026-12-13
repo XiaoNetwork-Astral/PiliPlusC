@@ -2,8 +2,10 @@ param(
     [string]$platform = ""
 )
 
-git config --global user.name "ci"
-git config --global user.email "example@example.com"
+$env:GIT_AUTHOR_NAME = "ci"
+$env:GIT_AUTHOR_EMAIL = "example@example.com"
+$env:GIT_COMMITTER_NAME = "ci"
+$env:GIT_COMMITTER_EMAIL = "example@example.com"
 
 # TODO: remove
 # https://github.com/flutter/flutter/issues/182281
@@ -14,6 +16,7 @@ $BottomSheetAndroidPatch = "lib/scripts/bottom_sheet_android.patch"
 
 # https://github.com/bggRGjQaUbCoE/PiliPlus/issues/1906
 $BottomSheetIOSFlutterPatch = "lib/scripts/bottom_sheet_ios_flutter.patch"
+$BottomSheetIOSPiliPlusPatch = "lib/scripts/bottom_sheet_ios_piliplus.patch"
 
 # https://github.com/bggRGjQaUbCoE/PiliPlus/issues/1662
 # handle bottom scroll event
@@ -85,6 +88,8 @@ $SliverPatch = "lib/scripts/sliver.patch"
 
 $RefreshIndicatorPatch = "lib/scripts/refresh_indicator.patch"
 
+$MediaQueryPatch = "lib/scripts/media_query.patch"
+
 # TODO: remove
 # https://github.com/flutter/flutter/issues/124078
 # https://github.com/flutter/flutter/pull/183261
@@ -103,6 +108,12 @@ $GeetestIOSPatch = "lib/scripts/geetest_ios.patch"
 $DoubleTapGesturePatch = "lib/scripts/double_tap_gesture.patch"
 
 if ($platform.ToLower() -eq "ios") {
+    git apply $BottomSheetIOSPiliPlusPatch
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "$BottomSheetIOSPiliPlusPatch applied"
+    } else {
+        throw "$LASTEXITCODE"
+    }
     git apply $GeetestIOSPatch
     if ($LASTEXITCODE -eq 0) {
         Write-Host "$GeetestIOSPatch applied"
@@ -122,7 +133,7 @@ $patches = @($ModalBarrierPatch, $TextSelectionPatch, $MouseCursorPatch,
             $ScrollPositionPatch, $ScrollablePatch, $ScrollableGesturePatch,
             $DraggableScrollableSheetPatch, $ScaffoldPatch, $TextPatch,
             $TextPainterPatch, $SliverPatch, $RefreshIndicatorPatch,
-            $DoubleTapGesturePatch)
+            $DoubleTapGesturePatch, $MediaQueryPatch)
 
 switch ($platform.ToLower()) {
     "android" {

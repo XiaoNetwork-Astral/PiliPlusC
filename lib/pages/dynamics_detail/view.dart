@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/custom_icon.dart';
+import 'package:PiliPlus/common/widgets/flutter/dyn_tab_bar.dart';
 import 'package:PiliPlus/common/widgets/flutter/refresh_indicator.dart';
 import 'package:PiliPlus/common/widgets/flutter/text_field/controller.dart';
 import 'package:PiliPlus/common/widgets/pair.dart';
@@ -37,6 +38,7 @@ import 'package:PiliPlus/utils/num_utils.dart';
 import 'package:PiliPlus/utils/reply_scheme_helper.dart';
 import 'package:PiliPlus/utils/request_utils.dart';
 import 'package:PiliPlus/utils/share_utils.dart';
+import 'package:PiliPlus/common/widgets/gesture/horizontal_drag_gesture_recognizer.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:get/get.dart';
@@ -288,9 +290,9 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
   Widget _buildTabBar() {
     return SizedBox(
       height: 40,
-      child: TabBar(
+      child: DynTabBar(
         padding: .zero,
-        isScrollable: true,
+        // isScrollable: true,
         indicatorSize: .tab,
         tabAlignment: .start,
         controller: tabController,
@@ -356,7 +358,10 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
 
     final child = TabBarView(
       controller: tabController,
+      hitTestBehavior: .translucent,
       physics: const NeverScrollableScrollPhysics(),
+      horizontalDragGestureRecognizer:
+          CustomHorizontalDragGestureRecognizer.new,
       children: DynType.values
           .map(
             (e) => switch (e) {
@@ -384,9 +389,7 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
             left: 0,
             right: 0,
             top: displacement,
-            child: Obx(
-              () => RefreshIndicator_(isRefreshing: _isRefreshing.value),
-            ),
+            child: RefreshIndicator_(isRefreshing: _isRefreshing),
           ),
         ],
       );

@@ -33,9 +33,9 @@ void imageSaveDialog({
   required String? cover,
   dynamic aid,
   String? bvid,
-  bool autoAddToWatchLater = false,
   Orientation orientation = .landscape,
   double aspectRatio = Style.aspectRatio16x9,
+  bool autoAddToWatchLater = false,
 }) {
   // 如果设置了自动添加到稍后再看且有aid或bvid，则直接添加
   if ((Pref.defaultAddWatchLater || autoAddToWatchLater) &&

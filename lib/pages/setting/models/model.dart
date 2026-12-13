@@ -368,6 +368,7 @@ SettingsModel getSaveImgPathModel({
   required String title,
   required String imgPathKey,
   required String suffix,
+  String? screenshotPathKey,
   String defaultValue = 'Pictures/${Constants.appName}',
 }) {
   String value = GStorage.setting.get(imgPathKey, defaultValue: defaultValue);
@@ -388,9 +389,15 @@ SettingsModel getSaveImgPathModel({
         ),
       );
       if (result != null) {
+        await GStorage.setting.putAll({
+          imgPathKey: result,
+          if (screenshotPathKey != null)
+            screenshotPathKey: result == defaultValue
+                ? result
+                : '$result/screenshot',
+        });
         value = result;
         setState();
-        GStorage.setting.put(imgPathKey, result);
       }
     },
   );

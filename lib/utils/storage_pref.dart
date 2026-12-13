@@ -20,6 +20,7 @@ import 'package:PiliPlus/models/common/member/tab_type.dart';
 import 'package:PiliPlus/models/common/mine_tab_type.dart';
 import 'package:PiliPlus/models/common/msg/msg_unread_type.dart';
 import 'package:PiliPlus/models/common/nav_bar_config.dart';
+import 'package:PiliPlus/models/common/rcmd_source.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
 import 'package:PiliPlus/models/common/sponsor_block/segment_type.dart';
 import 'package:PiliPlus/models/common/sponsor_block/skip_type.dart';
@@ -128,16 +129,18 @@ abstract final class Pref {
 
   static List<Pair<SegmentType, SkipType>> get blockSettings {
     final list = _setting.get(SettingBoxKey.blockSettings) as List?;
-    if (list == null || list.length != SegmentType.values.length) {
+    if (list == null || list.length > SegmentType.values.length) {
       return SegmentType.values
           .map((i) => Pair(first: i, second: SkipType.skipOnce))
           .toList();
     }
     return SegmentType.values
         .map(
-          (item) => Pair(
+          (item) => Pair<SegmentType, SkipType>(
             first: item,
-            second: SkipType.values[list[item.index]],
+            second: item.index < list.length
+                ? .values[list[item.index]]
+                : .skipOnce,
           ),
         )
         .toList();
@@ -314,6 +317,15 @@ abstract final class Pref {
   static bool get appRcmd =>
       _setting.get(SettingBoxKey.appRcmd, defaultValue: true);
 
+  /// Falls back to the legacy [appRcmd] setting for older profiles.
+  static RcmdSource get rcmdSource {
+    final index = _setting.get(SettingBoxKey.rcmdSource);
+    if (index is int && index >= 0 && index < RcmdSource.values.length) {
+      return RcmdSource.values[index];
+    }
+    return appRcmd ? RcmdSource.app : RcmdSource.web;
+  }
+
   static String get systemProxyHost =>
       _setting.get(SettingBoxKey.systemProxyHost, defaultValue: '');
 
@@ -353,10 +365,20 @@ abstract final class Pref {
   static bool get blockToast =>
       _setting.get(SettingBoxKey.blockToast, defaultValue: true);
 
-  static String get blockServer => _setting.get(
+  static String get blockServer => _blockServerValue(
     SettingBoxKey.blockServer,
-    defaultValue: HttpString.sponsorBlockBaseUrl,
+    HttpString.sponsorBlockBaseUrl,
   );
+
+  static String get blockFallbackServer => _blockServerValue(
+    SettingBoxKey.blockFallbackServer,
+    HttpString.sponsorBlockFallbackBaseUrl,
+  );
+
+  static String _blockServerValue(String key, String defaultValue) {
+    final String? value = _setting.get(key);
+    return value == null || value.trim().isEmpty ? defaultValue : value;
+  }
 
   static bool get blockTrack =>
       _setting.get(SettingBoxKey.blockTrack, defaultValue: !kDebugMode);
@@ -937,6 +959,11 @@ abstract final class Pref {
   static bool get enableLongShowControl =>
       _setting.get(SettingBoxKey.enableLongShowControl, defaultValue: false);
 
+  static bool get enableHoverShowControls => _setting.get(
+    SettingBoxKey.enableHoverShowControls,
+    defaultValue: true,
+  );
+
   static double get bufferSize =>
       _setting.get(SettingBoxKey.bufferSize, defaultValue: 4.0);
 
@@ -1177,6 +1204,9 @@ abstract final class Pref {
 
   static String? get imageSavePath => _setting.get(SettingBoxKey.imageSavePath);
 
+  static String? get saveScreenshotPath =>
+      _setting.get(SettingBoxKey.saveScreenshotPath);
+
   static String? get liveCdnUrl => _setting.get(SettingBoxKey.liveCdnUrl);
 
   static bool get showBatteryLevel => _setting.get(
@@ -1221,25 +1251,11 @@ abstract final class Pref {
 
   static List? get liveStream => _setting.get(SettingBoxKey.liveStream);
 
-  static String? get appFont => _setting.get(SettingBoxKey.appFont);
-
   static bool get enableDocProvider =>
       _setting.get(SettingBoxKey.enableDocProvider, defaultValue: false);
 
   static bool get enableEmoteTooltip =>
       _setting.get(SettingBoxKey.enableEmoteTooltip, defaultValue: false);
-
-  static Map<String, String> get customAppFont => Map<String, String>.from(
-    _setting.get(
-      SettingBoxKey.customAppFont,
-      defaultValue: const <String, String>{},
-    ),
-  );
-
-  static bool get enableLandscapeAutoFullscreen => _setting.get(
-    SettingBoxKey.enableLandscapeAutoFullscreen,
-    defaultValue: false,
-  );
 
   static Set<MineTabType> get mineTabs =>
       (_setting.get(SettingBoxKey.mineTabs) as List?)
@@ -1255,6 +1271,32 @@ abstract final class Pref {
 
   static bool get filterIntro =>
       _setting.get(SettingBoxKey.filterIntro, defaultValue: false);
+
+  static int get foldDepth =>
+      _setting.get(SettingBoxKey.foldDepth, defaultValue: 0);
+
+  static bool get showRefreshFAB =>
+      _setting.get(SettingBoxKey.showRefreshFAB, defaultValue: true);
+
+  static bool get cachePlayInfo =>
+      _setting.get(SettingBoxKey.cachePlayInfo, defaultValue: true);
+
+  static bool get autoWearMedal =>
+      _setting.get(SettingBoxKey.autoWearMedal, defaultValue: false);
+
+  static String? get appFont => _setting.get(SettingBoxKey.appFont);
+
+  static Map<String, String> get customAppFont => Map<String, String>.from(
+    _setting.get(
+      SettingBoxKey.customAppFont,
+      defaultValue: const <String, String>{},
+    ),
+  );
+
+  static bool get enableLandscapeAutoFullscreen => _setting.get(
+    SettingBoxKey.enableLandscapeAutoFullscreen,
+    defaultValue: false,
+  );
 
   static bool get cfRuleFilterEnabled =>
       _setting.get(SettingBoxKey.cfRuleFilterEnabled, defaultValue: true);

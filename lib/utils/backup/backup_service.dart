@@ -441,8 +441,6 @@ abstract final class BackupService {
     try {
       if (PlatformUtils.isDesktop) {
         final path = await FilePicker.saveFile(
-          allowedExtensions: const ['zip'],
-          type: FileType.custom,
           fileName: name,
           bytes: Uint8List(0),
         );
@@ -466,8 +464,6 @@ abstract final class BackupService {
           password: password,
         );
         final path = await FilePicker.saveFile(
-          allowedExtensions: const ['zip'],
-          type: FileType.custom,
           fileName: name,
           bytes: bytes,
         );

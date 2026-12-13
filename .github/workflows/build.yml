@@ -72,8 +72,16 @@ jobs:
   release:
     name: Publish release
     needs: [android, ios, mac, windows, linux]
-    # 只要有一个平台成功且带着 tag 就发布，没跑的平台（被跳过）不阻塞
-    if: ${{ !cancelled() && (github.event_name == 'push' || inputs.tag != '') && contains(needs.*.result, 'success') }}
+    # A new tag requires all platforms. Manual builds can still repair a release.
+    if: >-
+      ${{ !cancelled() && (
+        (github.event_name == 'push' &&
+         needs.android.result == 'success' && needs.ios.result == 'success' &&
+         needs.mac.result == 'success' && needs.windows.result == 'success' &&
+         needs.linux.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && inputs.tag != '' &&
+         contains(needs.*.result, 'success'))
+      ) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

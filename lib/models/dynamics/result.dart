@@ -213,6 +213,7 @@ class ItemModulesModel {
   List<ArticleContentModel>? moduleContent;
   ModuleBlocked? moduleBlocked;
   ModuleFold? moduleFold;
+  ModuleTribee? moduleTribee;
 
   static bool showDynDispute = Pref.showDynDispute;
   static bool showDynInteraction = Pref.showDynInteraction;
@@ -288,8 +289,41 @@ class ItemModulesModel {
               ? null
               : ModuleStatModel.fromJson(i['module_stat']);
           break;
+        case 'MODULE_TYPE_TRIBEE':
+          moduleTribee = i['module_tribee'] == null
+              ? null
+              : ModuleTribee.fromJson(i['module_tribee']);
+          break;
       }
     }
+  }
+}
+
+class ModuleTribee {
+  List<Tribee>? items;
+
+  ModuleTribee.fromJson(Map<String, dynamic> json) {
+    items = (json['items'] as List?)?.map((e) => Tribee.fromJson(e)).toList();
+  }
+}
+
+class Tribee {
+  String? tribeeId;
+  String? name;
+  String? suffix;
+  String? faceUrl;
+  String? jumpUrl;
+  String? dynCountText;
+  String? latestTimeText;
+
+  Tribee.fromJson(Map<String, dynamic> json) {
+    tribeeId = json['tribee_id'];
+    name = json['name'];
+    suffix = json['suffix'];
+    faceUrl = json['face_url'];
+    jumpUrl = json['jump_url'];
+    dynCountText = json['dyn_count_text'];
+    latestTimeText = json['latest_time_text'];
   }
 }
 
@@ -1168,6 +1202,9 @@ class DynamicOpusModel {
   List<OpusPicModel>? pics;
   SummaryModel? summary;
   String? title;
+  bool? redirect;
+
+  static const redirectText = '全文';
 
   DynamicOpusModel.fromJson(Map<String, dynamic> json) {
     pics = (json['pics'] as List?)
@@ -1177,6 +1214,11 @@ class DynamicOpusModel {
         ? SummaryModel.fromJson(json['summary'])
         : null;
     title = json['title'];
+    if (json['fold_action'] case final List list when list.length == 1) {
+      if (list.first == redirectText) {
+        redirect = true;
+      }
+    }
   }
 }
 

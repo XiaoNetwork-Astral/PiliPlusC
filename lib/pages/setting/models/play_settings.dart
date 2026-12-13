@@ -315,6 +315,12 @@ List<SettingsModel> get playSettings => [
     setKey: SettingBoxKey.keyboardControl,
     defaultVal: true,
   ),
+  const SwitchModel(
+    title: '自动佩戴直播间粉丝牌',
+    leading: Icon(MdiIcons.medalOutline),
+    setKey: SettingBoxKey.autoWearMedal,
+    defaultVal: false,
+  ),
   NormalModel(
     title: '查看快捷键',
     leading: const Icon(Icons.info_outline),
@@ -370,6 +376,16 @@ List<SettingsModel> get playSettings => [
     setKey: SettingBoxKey.enableLongShowControl,
     defaultVal: false,
   ),
+  if (PlatformUtils.isDesktop)
+    SwitchModel(
+      title: '鼠标移到画面即显示控件',
+      subtitle: '关闭后仅在顶部/底部边缘悬停时显示',
+      leading: const Icon(Icons.mouse_outlined),
+      setKey: SettingBoxKey.enableHoverShowControls,
+      defaultVal: true,
+      onChanged: (value) =>
+          PlPlayerController.instance?.enableHoverShowControls.value = value,
+    ),
   if (PlatformUtils.isMobile)
     const SwitchModel(
       title: '后台播放',

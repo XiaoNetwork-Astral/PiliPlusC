@@ -25,13 +25,13 @@ import 'package:PiliPlus/models/common/super_resolution_type.dart';
 import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models/video/play/url.dart';
 import 'package:PiliPlus/models_new/video/video_detail/episode.dart' as ugc;
-import 'package:PiliPlus/models_new/video/video_detail/ugc_season.dart';
 import 'package:PiliPlus/pages/common/common_intro_controller.dart';
 import 'package:PiliPlus/pages/danmaku/danmaku_model.dart';
 import 'package:PiliPlus/pages/live_room/widgets/bottom_control.dart'
     as live_bottom;
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/pgc/controller.dart';
+import 'package:PiliPlus/pages/video/introduction/ugc/controller.dart';
 import 'package:PiliPlus/pages/video/post_panel/popup_menu_text.dart';
 import 'package:PiliPlus/pages/video/post_panel/view.dart';
 import 'package:PiliPlus/pages/video/widgets/header_control.dart';
@@ -54,11 +54,10 @@ import 'package:PiliPlus/plugin/pl_player/widgets/speed_lock_arrows.dart';
 import 'package:PiliPlus/utils/android/bindings.g.dart';
 import 'package:PiliPlus/utils/cache_manager.dart';
 import 'package:PiliPlus/utils/desktop/window_controller.dart';
-import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
-import 'package:PiliPlus/utils/id_utils.dart';
+import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
 import 'package:PiliPlus/utils/ios/pip_helper.dart';
 import 'package:PiliPlus/utils/mobile_observer.dart';
@@ -73,7 +72,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart'
-    show RenderProxyBox, SemanticsConfiguration;
+    show HitTestBehavior, RenderProxyBox, SemanticsConfiguration;
 import 'package:flutter/services.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_volume_controller/flutter_volume_controller.dart';
@@ -111,15 +110,7 @@ class PLVideoPlayer extends StatefulWidget {
   final Widget headerControl;
   final Widget? bottomControl;
   final Widget? danmuWidget;
-  final void Function([
-    int?,
-    UgcSeason?,
-    List<ugc.BaseEpisodeItem>?,
-    String?,
-    int?,
-    int?,
-  ])?
-  showEpisodes;
+  final ugc.ShowEpisodes? showEpisodes;
   final VoidCallback? showViewPoints;
   final Color fill;
   final Alignment alignment;
@@ -133,8 +124,9 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   late AnimationController _animationController;
   late VideoController videoController;
   late final CommonIntroController introController = widget.introController!;
-  late final VideoDetailController videoDetailController =
-      widget.videoDetailController!;
+  PgcIntroController get pgcController => introController as PgcIntroController;
+  UgcIntroController get ugcController => introController as UgcIntroController;
+  late final videoDetailController = widget.videoDetailController!;
 
   final _playerKey = GlobalKey();
   final _videoKey = GlobalKey();
@@ -202,8 +194,18 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     });
   }
 
-  int? tmpSubtitlePaddingB;
   StreamSubscription? _controlsListener;
+
+  // 指针是否在播放器内 / 是否位于顶部、底部控制条热区
+  bool _inPlayer = false;
+  bool _inTopControls = false;
+  bool _inBottomControls = false;
+  // 离开控制条后的"动作豁免"：该时长内鼠标移动不再唤起控制条
+  static const _hoverShowSuppressDuration = Duration(seconds: 3);
+  final RxBool _hoverShowSuppressed = false.obs;
+  Timer? _hoverShowSuppressTimer;
+  bool get _inControls => _inTopControls || _inBottomControls;
+
   void _onControlChanged(bool val) {
     final visible = val && !plPlayerController.controlsLock.value;
 
@@ -223,6 +225,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     }
 
     if (visible) {
+      _clearHoverShowSuppression();
       _animationController.forward();
     } else {
       _animationController.reverse();
@@ -231,22 +234,30 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     if (widget.videoDetailController case final controller?) {
       if (controller.vttSubtitlesIndex.value != 0) {
         if (visible) {
-          const int minPadding = 70;
-          if (plPlayerController.subtitlePaddingB < minPadding) {
-            tmpSubtitlePaddingB = plPlayerController.subtitlePaddingB;
-            plPlayerController
-              ..subtitlePaddingB = minPadding
-              ..subtitleConfig.value = plPlayerController.getSubConfig;
-          }
+          _adjustSubPaddingIfNeeded();
         } else {
-          if (tmpSubtitlePaddingB != null) {
-            plPlayerController
-              ..subtitlePaddingB = tmpSubtitlePaddingB!
-              ..subtitleConfig.value = plPlayerController.getSubConfig;
-            tmpSubtitlePaddingB = null;
-          }
+          _resetSubPaddingIfNeeded();
         }
       }
+    }
+  }
+
+  void _adjustSubPaddingIfNeeded() {
+    const int minPadding = 70;
+    if (plPlayerController.subtitlePaddingB < minPadding) {
+      plPlayerController
+        ..tmpSubtitlePaddingB = plPlayerController.subtitlePaddingB
+        ..subtitlePaddingB = minPadding
+        ..updateSubtitleStyle();
+    }
+  }
+
+  void _resetSubPaddingIfNeeded() {
+    if (plPlayerController.tmpSubtitlePaddingB != null) {
+      plPlayerController
+        ..subtitlePaddingB = plPlayerController.tmpSubtitlePaddingB!
+        ..updateSubtitleStyle()
+        ..tmpSubtitlePaddingB = null;
     }
   }
 
@@ -313,14 +324,16 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
 
     if (plPlayerController.enableTapDm) {
       _tapGestureRecognizer = ImmediateTapGestureRecognizer(
-        onTapDown: plPlayerController.enableShowDanmaku.value
+        onTapDown: plPlayerController.enableShowDanmakuAdaptive.value
             ? _onTapDown
             : null,
         onTapUp: _onTapUp,
         onTapCancel: _removeDmAction,
       );
 
-      _danmakuListener = plPlayerController.enableShowDanmaku.listen((value) {
+      _danmakuListener = plPlayerController.enableShowDanmakuAdaptive.listen((
+        value,
+      ) {
         if (!value) _removeDmAction();
         _tapGestureRecognizer.onTapDown = value ? _onTapDown : null;
       });
@@ -348,16 +361,16 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     // Keep playing in the PiP window.
     if (Platform.isIOS && IOSPipHelper.isActive) return;
     if (!plPlayerController.continuePlayInBackground.value) {
-      late final player = plPlayerController.videoPlayerController;
       if (const <AppLifecycleState>[.paused, .detached].contains(state)) {
+        final player = plPlayerController.videoPlayerController;
         if (player != null && player.state.playing) {
           _pauseDueToPauseUponEnteringBackgroundMode = true;
-          player.pause();
+          plPlayerController.pause();
         }
       } else {
         if (_pauseDueToPauseUponEnteringBackgroundMode) {
           _pauseDueToPauseUponEnteringBackgroundMode = false;
-          player?.play();
+          plPlayerController.play();
         }
       }
     }
@@ -395,7 +408,9 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     _doubleTapGestureRecognizer.dispose();
     _scaleGestureRecognizer.dispose();
     _brightnessListener?.cancel();
+    _resetSubPaddingIfNeeded();
     _controlsListener?.cancel();
+    _clearHoverShowSuppression();
     _animationController.dispose();
     _transformationController.dispose();
     _removeDmAction();
@@ -403,6 +418,63 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       FlutterVolumeController.removeListener();
     }
     super.dispose();
+  }
+
+  /// 鼠标在播放器内移动：显示控制条；离开控制条后的"动作豁免"期内忽略。
+  void _onPlayerHover(PointerEvent _) {
+    _inPlayer = true;
+    final controller = plPlayerController;
+    if (_inControls) {
+      // 指针停留在控制条上时保持显示，且不进入自动隐藏倒计时
+      if (!controller.showControls.value) {
+        controller.controls = true;
+      }
+      controller.cancelHideTask();
+      return;
+    }
+    if (_hoverShowSuppressed.value) return;
+    controller.controls = true;
+  }
+
+  /// 指针进入/离开顶部、底部控制条热区。
+  /// 进入：立即显示并暂停自动隐藏，同时解除动作豁免（"除非再次移入播放控件"）。
+  /// 离开：立即隐藏，随后 _hoverShowSuppressDuration 内鼠标移动不再唤起控制条。
+  void _onControlsHover({required bool isTop, required bool hovered}) {
+    if (isTop) {
+      _inTopControls = hovered;
+    } else {
+      _inBottomControls = hovered;
+    }
+    if (hovered) {
+      _clearHoverShowSuppression();
+      plPlayerController
+        ..controls = true
+        ..cancelHideTask();
+      return;
+    }
+    // 在顶部/底部控制条之间移动时，onExit 与 onEnter 会在同一轮指针事件里
+    // 派发，等这一轮结束后再判断是否真的离开了所有控制条区域。
+    // 拖拽进度条时指针移出控制条不应中断操作，保持显示。
+    scheduleMicrotask(() {
+      if (!mounted || _inControls || plPlayerController.isSeeking.value) {
+        return;
+      }
+      // 指针已移出播放器时，隐藏由外层 onExit 负责（互动视频等场景会保持显示）
+      if (!_inPlayer) return;
+      plPlayerController.controls = false;
+      _hoverShowSuppressed.value = true;
+      _hoverShowSuppressTimer?.cancel();
+      _hoverShowSuppressTimer = Timer(_hoverShowSuppressDuration, () {
+        _hoverShowSuppressed.value = false;
+        _hoverShowSuppressTimer = null;
+      });
+    });
+  }
+
+  void _clearHoverShowSuppression() {
+    _hoverShowSuppressTimer?.cancel();
+    _hoverShowSuppressTimer = null;
+    _hoverShowSuppressed.value = false;
   }
 
   Widget _buildControlBar({
@@ -420,10 +492,12 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     if (!PlatformUtils.isDesktop) {
       return controlBar;
     }
-    // PC 端仅在鼠标进入顶部/底部控制栏区域时显示控件。
+    // 控制条热区：进入即显示、离开立即隐藏。使用 translucent 保证控制条滑出
+    // 画面后不会吞掉下层的单击暂停/双击全屏/滚轮音量等手势。
     return MouseRegion(
-      onEnter: (_) => plPlayerController.controls = true,
-      onHover: (_) => plPlayerController.controls = true,
+      hitTestBehavior: HitTestBehavior.translucent,
+      onEnter: (_) => _onControlsHover(isTop: isTop, hovered: true),
+      onExit: (_) => _onControlsHover(isTop: isTop, hovered: false),
       child: controlBar,
     );
   }
@@ -607,26 +681,15 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           }
           // part -> playAll -> season(pgc)
           if (isPlayAll && !isPart) {
-            widget.showEpisodes?.call();
+            widget.showEpisodes?.call(type: null);
             return;
           }
-          final bvid = plPlayerController.bvid;
-          List<ugc.BaseEpisodeItem>? episodes;
-          if (isPart) {
-            episodes = videoDetail.pages!;
-          } else if (isPgc) {
-            episodes =
-                (introController as PgcIntroController).pgcItem.episodes!;
-          }
           widget.showEpisodes?.call(
-            isSeason ? videoDetailController.seasonIndex.value : null,
-            isSeason ? videoDetail.ugcSeason! : null,
-            isSeason ? null : episodes,
-            bvid,
-            IdUtils.bv2av(bvid),
-            isSeason
-                ? videoDetailController.seasonCid
-                : plPlayerController.cid!,
+            type: isSeason
+                ? .season
+                : isPgc
+                ? .pgc
+                : .part,
           );
         },
       ),
@@ -948,7 +1011,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     final List<BottomControlType> userSpecifyItemRight = [
       if (isNotFileSource && plPlayerController.showDmChart) .dmChart,
       if (plPlayerController.isAnim) .superResolution,
-      if (isNotFileSource && plPlayerController.showViewPoints) .viewPoints,
+      if (plPlayerController.showViewPoints) .viewPoints,
       if (isNotFileSource && anySeason) .episode,
       if (flag) .fit,
       if (isNotFileSource) .aiTranslate,
@@ -1030,7 +1093,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       feedBack();
       plPlayerController
         ..position.value = seekToPos.inSeconds
-        ..seekTo(seekToPos, isSeek: false)
+        ..seekTo(seekToPos)
         ..seekToPos = null;
     } else {
       plPlayerController.position.value =
@@ -1097,10 +1160,8 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         if (!plPlayerController.hasToasted) {
           plPlayerController
             ..seekToPos = null
-            ..hasToasted = true;
-          if (plPlayerController.showSeekPreview) {
-            plPlayerController.showPreview.value = false;
-          }
+            ..hasToasted = true
+            ..hidePreviewIfNeeded();
           SmartDialog.showAttach(
             targetContext: context,
             alignment: .center,
@@ -1164,7 +1225,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         'setVolume',
         const Duration(milliseconds: 20),
         () {
-          final volume = clampDouble(
+          final double volume = clampDouble(
             plPlayerController.volume.value - delta.dy / (maxHeight * 0.5),
             0.0,
             plPlayerController.gestureVolumeMax,
@@ -1383,7 +1444,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         'setVolume',
         const Duration(milliseconds: 20),
         () {
-          final volume = clampDouble(
+          final double volume = clampDouble(
             plPlayerController.volume.value -
                 event.localPanDelta.dy / (maxHeight * 0.5),
             0.0,
@@ -1522,7 +1583,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         if (plPlayerController.enableTapDm)
           Obx(
             () {
-              if (!plPlayerController.enableShowDanmaku.value) {
+              if (!plPlayerController.enableShowDanmakuAdaptive.value) {
                 return const SizedBox.shrink();
               }
               final dmOffset = _dmOffset.value;
@@ -1641,7 +1702,11 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                 child: Obx(
                   () => AnimatedOpacity(
                     curve: Curves.easeInOut,
-                    opacity: plPlayerController.isSeeking.value ? 1.0 : 0.0,
+                    opacity:
+                        plPlayerController.isSeeking.value &&
+                            plPlayerController.hoverDx == null
+                        ? 1.0
+                        : 0.0,
                     duration: const Duration(milliseconds: 150),
                     child: Container(
                       decoration: const BoxDecoration(
@@ -1811,6 +1876,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                         BottomControl(
                           maxWidth: maxWidth,
                           isFullScreen: isFullScreen,
+                          animCtr: _animationController,
                           controller: plPlayerController,
                           videoDetailController: videoDetailController,
                           buildBottomControl: () => buildBottomControl(
@@ -1958,10 +2024,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                                     if (!plPlayerController
                                         .controlsLock
                                         .value) {
-                                      plPlayerController.seekTo(
-                                        position,
-                                        isSeek: false,
-                                      );
+                                      plPlayerController.seekTo(position);
                                     }
                                   }
                                 : null,
@@ -2153,16 +2216,37 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       ],
     );
     if (PlatformUtils.isDesktop) {
-      return Obx(
-        () => MouseRegion(
-          cursor: !plPlayerController.showControls.value && isFullScreen
+      return Obx(() {
+        final hoverShowControls =
+            plPlayerController.enableHoverShowControls.value;
+        return MouseRegion(
+          // 动作豁免期间控制条虽隐藏，但保留光标，避免"鼠标移动却毫无反馈"
+          cursor: !plPlayerController.showControls.value &&
+                  !_hoverShowSuppressed.value &&
+                  isFullScreen
               ? SystemMouseCursors.none
               : MouseCursor.defer,
-          onExit: (_) => plPlayerController.controls =
-              widget.videoDetailController?.showSteinEdgeInfo.value ?? false,
+          // 整区悬停：画面任意位置移动即显示；移出播放器由 onExit 立即隐藏。
+          // 关闭后仅由上下控制条自身的 MouseRegion 触发（移入即显示）。
+          // 离开控制条后的动作豁免期内，这里的移动不会唤起控制条。
+          onEnter: (event) {
+            _inPlayer = true;
+            if (hoverShowControls) _onPlayerHover(event);
+          },
+          onHover: hoverShowControls ? _onPlayerHover : null,
+          onExit: (_) {
+            // 移出播放器：离开所有控制条区域并立即隐藏；
+            // 动作豁免在离开播放器时结束，重新移入可正常唤起
+            _inPlayer = false;
+            _inTopControls = false;
+            _inBottomControls = false;
+            _clearHoverShowSuppression();
+            plPlayerController.controls =
+                widget.videoDetailController?.showSteinEdgeInfo.value ?? false;
+          },
           child: child,
-        ),
-      );
+        );
+      });
     }
     return child;
   }
@@ -2535,10 +2619,8 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                     Icons.gps_fixed_outlined,
                     color: Colors.white,
                   ),
-                  onTap: () => plPlayerController.seekTo(
-                    Duration(seconds: seekOffset),
-                    isSeek: false,
-                  ),
+                  onTap: () =>
+                      plPlayerController.seekTo(Duration(seconds: seekOffset)),
                 ),
             ],
             LiveDanmaku() => [

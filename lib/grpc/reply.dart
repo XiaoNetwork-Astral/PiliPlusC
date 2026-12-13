@@ -159,82 +159,127 @@ abstract final class ReplyGrpc {
     return true;
   }
 
+  static Future<List<ReplyInfo>> _filterAi(List<ReplyInfo> replies) =>
+      aiFilterList<ReplyInfo>(
+        surface: FilterSurface.reply,
+        items: replies,
+        textOf: (reply) => reply.content.message,
+        midOf: (reply) => reply.mid.toInt(),
+        metaOf: _replyMeta,
+        snapshotOf: _replySnapshot,
+      );
+
+  static Future<void> _filterReplies(
+    List<ReplyInfo> replies, {
+    Map<Int64, ReplyInfo>? removed,
+  }) async {
+    if (replies.isEmpty) return;
+    final enabled = Pref.cfRuleFilterEnabled;
+    final snap = RuleEngine.instance.snapshot(RuleScope.reply);
+    replies.removeWhere((reply) {
+      if (!needRemoveGrpc(reply, snap, enabled)) return false;
+      removed?[reply.id] = reply;
+      return true;
+    });
+    final kept = await _filterAi(replies);
+    if (kept.length == replies.length) return;
+    if (removed != null) {
+      final keptSet = Set<ReplyInfo>.identity()..addAll(kept);
+      for (final reply in replies) {
+        if (!keptSet.contains(reply)) removed[reply.id] = reply;
+      }
+    }
+    replies
+      ..clear()
+      ..addAll(kept);
+  }
+
+  static Future<void> _filterMainReplies(MainListReply response) async {
+    final enabled = Pref.cfRuleFilterEnabled;
+    final snap = RuleEngine.instance.snapshot(RuleScope.reply);
+
+    bool remove(ReplyInfo reply) => needRemoveGrpc(reply, snap, enabled);
+
+    if (response.hasUpTop()) {
+      final top = response.upTop;
+      if (remove(top)) {
+        response.clearUpTop();
+      } else {
+        top.replies.removeWhere(remove);
+      }
+    }
+    response.replies.removeWhere((reply) {
+      if (remove(reply)) return true;
+      reply.replies.removeWhere(remove);
+      return false;
+    });
+
+    // Keep the pinned section out of AI judgement and batch the regular rows
+    // with their reply previews.
+    final candidates = [
+      ...response.replies,
+      for (final reply in response.replies) ...reply.replies,
+    ];
+    final kept = await _filterAi(candidates);
+    if (kept.length == candidates.length) return;
+    final keptSet = Set<ReplyInfo>.identity()..addAll(kept);
+    response.replies.removeWhere((reply) => !keptSet.contains(reply));
+    for (final reply in response.replies) {
+      reply.replies.removeWhere((reply) => !keptSet.contains(reply));
+    }
+  }
+
   static Future<LoadingState<MainListReply>> mainList({
-    int type = 1,
+    required int type,
     required int oid,
     Int64? rpid,
     required Mode mode,
     required String? offset,
-    required Int64? cursorNext,
   }) async {
-    final res = await GrpcReq.request(
-      GrpcUrl.mainList,
-      MainListReq(
-        oid: Int64(oid),
-        type: Int64(type),
-        rpid: rpid,
-        cursor: CursorReq(
+    final seenOffsets = <String>{if (offset != null) offset};
+    var requestOffset = offset;
+    while (true) {
+      final res = await GrpcReq.request(
+        GrpcUrl.mainList,
+        MainListReq(
+          oid: Int64(oid),
+          type: Int64(type),
+          rpid: rpid,
           mode: mode,
-          next: cursorNext,
+          pagination: requestOffset == null
+              ? null
+              : FeedPagination(offset: requestOffset),
         ),
-        // mode: mode,
-        // pagination: offset == null ? null : FeedPagination(offset: offset),
-      ),
-      MainListReply.fromBuffer,
-    );
-    if (res case Success(:final response)) {
-      final snap = RuleEngine.instance.snapshot(RuleScope.reply);
-      final enabled = Pref.cfRuleFilterEnabled;
-      if (response.hasUpTop() && needRemoveGrpc(response.upTop, snap, enabled)) {
-        response.clearUpTop();
-      }
-
-      if (response.replies.isNotEmpty) {
-        response.replies.removeWhere((item) {
-          final hasMatch = needRemoveGrpc(item, snap, enabled);
-          if (!hasMatch && item.replies.isNotEmpty) {
-            item.replies.removeWhere(
-              (e) => needRemoveGrpc(e, snap, enabled),
-            );
-          }
-          return hasMatch;
-        });
-      }
-
-      // 规则过滤后，主评论与楼中楼合成一次请求交给 AI。
-      // 置顶评论按位置不送 AI 判定（规则屏蔽已在上面处理），不做身份豁免。
-      final candidates = <ReplyInfo>[
-        ...response.replies,
-        for (final item in response.replies) ...item.replies,
-      ];
-      final kept = await aiFilterList<ReplyInfo>(
-        surface: FilterSurface.reply,
-        items: candidates,
-        textOf: (item) => item.content.message,
-        midOf: (item) => item.mid.toInt(),
-        metaOf: _replyMeta,
-        snapshotOf: _replySnapshot,
+        MainListReply.fromBuffer,
       );
-      if (!identical(kept, candidates)) {
-        final keptSet = Set<ReplyInfo>.identity()..addAll(kept);
-        response.replies.removeWhere((item) => !keptSet.contains(item));
-        for (final item in response.replies) {
-          if (item.replies.isNotEmpty) {
-            item.replies.removeWhere((e) => !keptSet.contains(e));
-          }
-        }
+      if (res is! Success<MainListReply>) return res;
+      final response = res.response;
+      await _filterMainReplies(response);
+
+      final nextOffset = response.paginationReply.nextOffset;
+      if (response.cursor.isEnd ||
+          response.hasUpTop() ||
+          response.replies.isNotEmpty ||
+          response.mixedCards.any((card) => card.type == .FOLD) ||
+          nextOffset.isEmpty) {
+        return res;
       }
+      if (!seenOffsets.add(nextOffset)) {
+        response.ensureCursor().isEnd = true;
+        return res;
+      }
+      requestOffset = nextOffset;
     }
-    return res;
   }
 
   static Future<LoadingState<DetailListReply>> detailList({
-    int type = 1,
+    required int type,
     required int oid,
     required int root,
     required int rpid,
     required Mode mode,
     required String? offset,
+    Map<Int64, ReplyInfo>? removed,
   }) async {
     final res = await GrpcReq.request(
       GrpcUrl.detailList,
@@ -250,28 +295,34 @@ abstract final class ReplyGrpc {
       DetailListReply.fromBuffer,
     );
     if (res.dataOrNull?.root.replies case final replies?) {
-      final snap = RuleEngine.instance.snapshot(RuleScope.reply);
-      final enabled = Pref.cfRuleFilterEnabled;
-      replies.removeWhere((e) => needRemoveGrpc(e, snap, enabled));
-      final filtered = await aiFilterList<ReplyInfo>(
-        surface: FilterSurface.reply,
-        items: replies,
-        textOf: (e) => e.content.message,
-        midOf: (e) => e.mid.toInt(),
-        metaOf: _replyMeta,
-        snapshotOf: _replySnapshot,
-      );
-      if (!identical(filtered, replies)) {
-        replies
-          ..clear()
-          ..addAll(filtered);
-      }
+      await _filterReplies(replies, removed: removed);
+    }
+    return res;
+  }
+
+  static Future<LoadingState<FoldListResp>> foldList({
+    required int type,
+    required int oid,
+    required FeedPagination pagination,
+    Map<Int64, ReplyInfo>? removed,
+  }) async {
+    final res = await GrpcReq.request(
+      GrpcUrl.foldList,
+      FoldListReq(
+        oid: Int64(oid),
+        type: Int64(type),
+        pagination: pagination,
+      ),
+      FoldListResp.fromBuffer,
+    );
+    if (res.dataOrNull?.replies case final replies?) {
+      await _filterReplies(replies, removed: removed);
     }
     return res;
   }
 
   static Future<LoadingState<DialogListReply>> dialogList({
-    int type = 1,
+    required int type,
     required int oid,
     required int root,
     required int dialog,
@@ -289,22 +340,7 @@ abstract final class ReplyGrpc {
       DialogListReply.fromBuffer,
     );
     if (res.dataOrNull?.replies case final replies?) {
-      final snap = RuleEngine.instance.snapshot(RuleScope.reply);
-      final enabled = Pref.cfRuleFilterEnabled;
-      replies.removeWhere((e) => needRemoveGrpc(e, snap, enabled));
-      final filtered = await aiFilterList<ReplyInfo>(
-        surface: FilterSurface.reply,
-        items: replies,
-        textOf: (e) => e.content.message,
-        midOf: (e) => e.mid.toInt(),
-        metaOf: _replyMeta,
-        snapshotOf: _replySnapshot,
-      );
-      if (!identical(filtered, replies)) {
-        replies
-          ..clear()
-          ..addAll(filtered);
-      }
+      await _filterReplies(replies);
     }
     return res;
   }
@@ -313,7 +349,7 @@ abstract final class ReplyGrpc {
     required int page,
     required SearchItemType itemType,
     required int oid,
-    int type = 1,
+    required int type,
     String? keyword,
   }) {
     return GrpcReq.request(
