@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:PiliPlus/models/cognitive_filter/builtin_categories.dart';
 import 'package:PiliPlus/models/cognitive_filter/filter_category.dart';
@@ -18,6 +19,12 @@ abstract class JudgeBudget {
   bool canSpend();
 
   void record({required int inputTokens, required int outputTokens});
+}
+
+/// A synchronous reservation prevents overlapping requests from overspending.
+abstract class ReservingJudgeBudget {
+  Object? reserve(int inputTokens);
+  void settle(Object reservation, int inputTokens);
 }
 
 /// 判定结果的来源
@@ -132,6 +139,8 @@ class JudgeService {
     this.maxConcurrency = 3,
     this.breakerFailures = 3,
     this.breakerCooldown = const Duration(seconds: 60),
+    this.onBillingFailure,
+    this.canSend,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now,
        _semaphore = _Semaphore(maxConcurrency),
@@ -153,6 +162,9 @@ class JudgeService {
   final int maxConcurrency;
   final int breakerFailures;
   final Duration breakerCooldown;
+  final void Function()? onBillingFailure;
+  final bool Function()? canSend;
+  bool _billingStopped = false;
   final DateTime Function() _now;
   final _Semaphore _semaphore;
   int _consecutiveFailures = 0;
@@ -160,6 +172,7 @@ class JudgeService {
 
   /// 熔断器是否处于打开状态；冷却结束后自动复位
   bool get breakerOpen {
+    if (_billingStopped) return true;
     final until = _breakerUntil;
     if (until == null) {
       return false;
@@ -175,6 +188,7 @@ class JudgeService {
   /// 手动复位熔断器
   void resetBreaker() {
     _breakerUntil = null;
+    _billingStopped = false;
     _consecutiveFailures = 0;
   }
 
@@ -419,24 +433,47 @@ class JudgeService {
       if (skip != null) {
         return _BatchResult<T>.skip(skip);
       }
+      final body = buildBody();
+      // UTF-8 bytes conservatively bound token counts for typical tokenizers.
+      final estimate = utf8.encode(jsonEncode(body)).length + 128;
+      final reserving = budget is ReservingJudgeBudget
+          ? budget as ReservingJudgeBudget
+          : null;
+      final reservation = reserving?.reserve(estimate);
+      if (reserving != null && reservation == null) {
+        return _BatchResult<T>.skip(JudgeSource.skippedBudget);
+      }
+      var input = estimate;
+      var output = 0;
       try {
-        final response = await transport(buildBody());
+        final response = await transport(body);
+        final usage = response['usage'];
+        if (usage is Map) {
+          input = _tokenOf(usage['input_tokens']) ?? estimate;
+          output = _tokenOf(usage['output_tokens']) ?? 0;
+        }
         final value = parse(response);
         _consecutiveFailures = 0;
-        try {
-          _recordUsage(response);
-        } catch (_) {
-          // 预算实现异常不影响判定结果
-        }
         return _BatchResult<T>.value(value);
       } catch (error) {
         _onFailure(error, stats);
         return _BatchResult<T>.failed();
+      } finally {
+        try {
+          if (reserving != null) {
+            reserving.settle(reservation!, input);
+          } else {
+            budget.record(inputTokens: input, outputTokens: output);
+          }
+        } catch (_) {
+          // Keep the reservation if settlement fails.
+        }
       }
     });
   }
 
   JudgeSource? _skipSource() {
+    if (canSend?.call() == false) return JudgeSource.disabled;
     if (breakerOpen) {
       return JudgeSource.skippedBreaker;
     }
@@ -454,6 +491,18 @@ class JudgeService {
     } else {
       stats.lastError = truncateError(redactSecrets(error.toString()));
     }
+    if (jev?.isBillingFailure == true) {
+      stats.lastError = '余额不足或额度已用完，AI 屏蔽已暂停，请核对账单后重新开启';
+      if (!_billingStopped) {
+        _billingStopped = true;
+        try {
+          onBillingFailure?.call();
+        } catch (_) {
+          // The breaker remains open even if the callback fails.
+        }
+      }
+      return;
+    }
     _consecutiveFailures++;
     final auth = jev?.kind == JevErrorKind.auth;
     if (auth || _consecutiveFailures >= breakerFailures) {
@@ -461,24 +510,13 @@ class JudgeService {
     }
   }
 
-  void _recordUsage(Map<String, dynamic> response) {
-    final usage = response['usage'];
-    var input = 0;
-    var output = 0;
-    if (usage is Map) {
-      input = _tokenOf(usage['input_tokens']);
-      output = _tokenOf(usage['output_tokens']);
-    }
-    budget.record(inputTokens: input, outputTokens: output);
-  }
-
-  int _tokenOf(Object? value) {
-    if (value is! num) {
-      return 0;
-    }
+  int? _tokenOf(Object? value) {
+    if (value is! num) return null;
     final number = value.toDouble();
-    if (!number.isFinite || number <= 0) {
-      return 0;
+    if (!number.isFinite ||
+        number <= 0 ||
+        number != number.truncateToDouble()) {
+      return null;
     }
     return number.toInt();
   }

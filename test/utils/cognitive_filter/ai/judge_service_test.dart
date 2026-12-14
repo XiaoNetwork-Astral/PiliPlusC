@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:async';
+
+import 'package:PiliPlus/utils/cognitive_filter/ai/daily_budget.dart';
 
 import 'package:PiliPlus/models/cognitive_filter/builtin_categories.dart';
 import 'package:PiliPlus/models/cognitive_filter/filter_category.dart';
@@ -175,6 +178,163 @@ class _TestBudget implements JudgeBudget {
 }
 
 void main() {
+  test(
+    'concurrent requests reserve budget and missing usage keeps estimate',
+    () async {
+      var stored = const DailyUsage(day: '2026-01-01');
+      final sample = JevRequest.buildRequest(
+        model: 'test',
+        surface: FilterSurface.danmaku,
+        texts: <String>['并发预算测试弹幕一'],
+        customCategories: const <FilterCategory>[],
+      );
+      final estimate = utf8.encode(jsonEncode(sample)).length + 128;
+      final budget = DailyUsageBudget(
+        capUsd: () => (estimate + 1) / 1000000,
+        pricePerMillion: 1,
+        now: () => DateTime(2026),
+        load: () => stored,
+        save: (value) => stored = value,
+      );
+      final gate = Completer<void>();
+      var calls = 0;
+      final service = JudgeService(
+        transport: (body) async {
+          calls++;
+          await gate.future;
+          return <String, dynamic>{'answers': <String, dynamic>{}};
+        },
+        model: 'test',
+        cache: JudgeCache(store: MemoryJudgeCacheStore()),
+        budget: budget,
+        categoryBatch: 1,
+        maxConcurrency: 3,
+      );
+      final result = service.judge(
+        surface: FilterSurface.danmaku,
+        items: _items(<String>['并发预算测试弹幕一', '并发预算测试弹幕二']),
+        categories: <FilterCategory>[_builtin('attack')],
+      );
+      await Future<void>.delayed(Duration.zero);
+      gate.complete();
+      final verdicts = await result;
+      expect(calls, 1);
+      expect(
+        verdicts.verdicts.values.any(
+          (v) => v.source == JudgeSource.skippedBudget,
+        ),
+        isTrue,
+      );
+      expect(stored.inputTokens, estimate);
+    },
+  );
+
+  test('billing failure stops until reset', () async {
+    var calls = 0;
+    var callbacks = 0;
+    final fake = _FakeTransport();
+    final service = JudgeService(
+      transport: (body) async {
+        calls++;
+        if (calls == 1) {
+          throw const JevException(
+            JevErrorKind.badRequest,
+            'arrearage',
+            isBillingFailure: true,
+          );
+        }
+        return fake.call(body);
+      },
+      model: 'test',
+      cache: JudgeCache(store: MemoryJudgeCacheStore()),
+      budget: _TestBudget(),
+      categoryBatch: 1,
+      maxConcurrency: 1,
+      onBillingFailure: () => callbacks++,
+    );
+    final result = await service.judge(
+      surface: FilterSurface.danmaku,
+      items: _items(<String>['欠费测试弹幕一', '欠费测试弹幕二']),
+      categories: <FilterCategory>[_builtin('attack')],
+    );
+    expect(calls, 1);
+    expect(callbacks, 1);
+    expect(result.verdicts['t1']!.source, JudgeSource.skippedBreaker);
+    service.resetBreaker();
+    await service.judge(
+      surface: FilterSurface.danmaku,
+      items: _items(<String>['恢复后的测试弹幕']),
+      categories: <FilterCategory>[_builtin('attack')],
+    );
+    expect(calls, 2);
+  });
+
+  test('disabled requests never reach the transport or spend budget', () async {
+    final fake = _FakeTransport();
+    final budget = _TestBudget();
+    final service = JudgeService(
+      transport: fake.call,
+      model: 'test',
+      cache: JudgeCache(store: MemoryJudgeCacheStore()),
+      budget: budget,
+      canSend: () => false,
+    );
+    final result = await service.judge(
+      surface: FilterSurface.danmaku,
+      items: _items(['尚未同意使用判定服务']),
+      categories: [_builtin('attack')],
+    );
+    expect(fake.calls, isEmpty);
+    expect(budget.records, isEmpty);
+    expect(result.verdicts['t0']!.source, JudgeSource.disabled);
+  });
+
+  test('revoked consent skips queued batches without charging them', () async {
+    var allowed = true;
+    final fake = _FakeTransport();
+    final budget = _TestBudget();
+    final service = JudgeService(
+      transport: (body) async {
+        allowed = false;
+        return fake.call(body);
+      },
+      model: 'test',
+      cache: JudgeCache(store: MemoryJudgeCacheStore()),
+      budget: budget,
+      categoryBatch: 1,
+      maxConcurrency: 1,
+      canSend: () => allowed,
+    );
+    final result = await service.judge(
+      surface: FilterSurface.danmaku,
+      items: _items(['撤销授权之前提交', '换了提供商不再提交']),
+      categories: [_builtin('attack')],
+    );
+    expect(fake.calls, hasLength(1));
+    expect(budget.records, [(10, 5)]);
+    expect(result.verdicts['t1']!.source, JudgeSource.disabled);
+  });
+
+  test('malformed answers still account for the input usage', () async {
+    final budget = _TestBudget();
+    final service = JudgeService(
+      transport: (_) async => {
+        'usage': {'input_tokens': 73},
+        'answers': <String, dynamic>{},
+      },
+      model: 'test',
+      cache: JudgeCache(store: MemoryJudgeCacheStore()),
+      budget: budget,
+    );
+    final result = await service.judge(
+      surface: FilterSurface.danmaku,
+      items: _items(['异常响应也要记录用量']),
+      categories: [_builtin('attack')],
+    );
+    expect(result.stats.failedRequests, 1);
+    expect(budget.records, [(73, 0)]);
+  });
+
   group('短文本与去重', () {
     test('规范化后不超过 2 个字符直接放行', () async {
       final fake = _FakeTransport();

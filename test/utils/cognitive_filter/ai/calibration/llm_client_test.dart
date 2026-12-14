@@ -165,6 +165,25 @@ Future<LlmException> _captureFuture(Future<String> future) async {
 }
 
 void main() {
+  test('explicit billing errors are distinct from ordinary rate limits', () async {
+    for (final caseValue in <(int, String, bool)>[
+      (402, 'payment required', true),
+      (400, 'Arrearage', true),
+      (429, 'AllocationQuota.FreeTierOnly', true),
+      (400, 'insufficient_balance', true),
+      (400, '账户欠费', true),
+      (429, 'too many requests', false),
+    ]) {
+      final adapter = _FakeAdapter((_) async => _json(
+        caseValue.$1,
+        <String, Object>{'error': caseValue.$2},
+      ));
+      final error = await _capture(_client(adapter));
+      expect(error.isBillingFailure, caseValue.$3);
+      if (!caseValue.$3) expect(error.kind, LlmErrorKind.rateLimit);
+    }
+  });
+
   group('chat 请求格式', () {
     test('POST 到 chat/completions 并带齐字段', () async {
       final adapter = _FakeAdapter((_) async => _okContent('你好'));

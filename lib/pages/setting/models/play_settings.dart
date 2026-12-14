@@ -139,7 +139,7 @@ List<SettingsModel> get playSettings => [
       defaultVal: false,
       onChanged: (value) async {
         // 设置变更时通知播放器控制器
-        await PlPlayerController.getInstance().onAppVolumeSettingChanged();
+        await PlPlayerController.instance?.onAppVolumeSettingChanged();
       },
     ),
   if (PlatformUtils.isMobile && Pref.enableAppVolume)
@@ -402,6 +402,13 @@ List<SettingsModel> get playSettings => [
       setKey: SettingBoxKey.enableLandscapeAutoFullscreen,
       defaultVal: false,
     ),
+  const SwitchModel(
+    title: '退出详情页自动小窗',
+    subtitle: '播放中返回时在应用内继续播放，点小窗回到详情',
+    leading: Icon(Icons.picture_in_picture_alt_outlined),
+    setKey: SettingBoxKey.autoMiniPlayerOnBack,
+    defaultVal: false,
+  ),
   if ((Platform.isAndroid && PiliAndroidHelper.isPipAvailable) ||
       (Platform.isIOS && IOSPipHelper.isAvailable))
     SwitchModel(

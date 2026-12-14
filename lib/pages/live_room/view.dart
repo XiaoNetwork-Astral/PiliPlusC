@@ -157,6 +157,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   }
 
   Future<void> _onPopNext() async {
+    PlPlayerController.closeMiniPlayer();
     if (!plPlayerController.isLive) {
       plPlayerController.isLive = true;
       liveController.isLoaded.refresh();

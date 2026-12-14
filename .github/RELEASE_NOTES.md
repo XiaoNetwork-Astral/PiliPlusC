@@ -1,21 +1,17 @@
 ## 更新内容
 
-本版同步 [PiliPlus 2.2.1](https://github.com/bggRGjQaUbCoE/PiliPlus/releases/tag/2.2.1) 和 [PiliPlusX v1.1.7.0](https://github.com/cnctem/PiliPlusX/releases/tag/v1.1.7.0) 的非屏蔽功能。屏蔽设置继续统一使用 PiliPlusC 的认知滤网，保留已有规则、AI 白名单、校准向导和备份选项。
+**升级后，请在「认知滤网」中重新确认并开启 AI 屏蔽。** 原有配置会保留。校准向导的「后台自动整理」默认关闭，需要单独开启。
 
-- 评论支持按线程查看楼中楼、调整折叠层级和保存评论链。动态可展开全文，首页新增桌面端推荐来源。
-- 直播支持管理粉丝勋章、上报观看心跳，进入直播间时可自动佩戴对应粉丝牌，默认关闭。画中画和媒体通知新增刷新与弹幕开关。
-- 已缓存的视频可更新合集信息、字幕、分段信息和音量均衡数据。空降助手查询遇到网络或服务器故障时可切换到备用服务器，提交和投票仍使用主服务器。
-- 桌面端支持在进度条上悬停预览画面。可选择鼠标移入画面就显示控件，或仅在顶部和底部边缘显示。
-- 修复富文本输入框撤销与重做，兼容 Android fcitx5 输入法。修复 Windows 媒体控件中的应用名称和图标。
-- 改进 Linux 内嵌网页和媒体控制，修复部分投屏、音频焦点、评论加载、iOS 登录验证和直播全屏显示问题。
+- 开启 AI 屏蔽前可查看判定服务、模型和本机每日估算上限。更换接口地址、密钥或模型后，对应的自动调用会暂停，需重新确认。
+- 阿里百炼预览版已下线。要继续使用，请在「AI 提供商」中重新选择阿里百炼并确认正式版费用。应用不会自动切换到付费模型。
+- 百炼判定的本机估算上限默认为每天 0.10 元。并发判定会预留用量，服务商未返回有效用量时采用估算值。收到余额不足或额度耗尽提示后，对应的自动调用会暂停。本机估算不能保证零扣费，实际费用以服务商账单为准。手动测试连接可能产生费用，不计入本机用量。
+- 新增「播放设置 → 退出详情页自动小窗」，默认关闭。播放视频时返回列表可继续观看，拖动小窗可调整位置，点击画面可恢复详情。全屏时先退出全屏，暂停或播完后返回不会打开小窗。「后台画中画」仍可单独设置。
 
 ## Updates
 
-This release integrates [PiliPlus 2.2.1](https://github.com/bggRGjQaUbCoE/PiliPlus/releases/tag/2.2.1) and the non-filtering changes from [PiliPlusX v1.1.7.0](https://github.com/cnctem/PiliPlusX/releases/tag/v1.1.7.0). PiliPlusC keeps its unified Cognitive Filter, existing rules, AI allowlist, calibration wizard and backup options.
+**After upgrading, review and re-enable AI filtering in Cognitive Filter.** Your existing configuration is retained. Background organization in the calibration wizard is off by default and requires separate consent.
 
-- View nested replies as threads, adjust the collapse depth and save comment chains. Expand full posts and choose the desktop recommendation feed.
-- Manage fan medals and report live viewing time. Automatic medal selection is off by default. Refresh a live stream or toggle danmaku from picture-in-picture and media notifications.
-- Update offline collection details, subtitles, segments and loudness data. SponsorBlock queries can fall back to a second server on network or server errors. Submissions and votes still go to the primary server.
-- Preview videos by hovering over the desktop timeline. Choose whether controls appear anywhere over the video or only near the top and bottom edges.
-- Restore rich text undo and redo, including Android fcitx5 support. Fix the app name and icon in Windows media controls.
-- Improve Linux web views and media controls. Fix issues with casting, audio focus, comment loading, iOS login verification and fullscreen live playback.
+- Review the service, model and estimated daily limit before enabling AI filtering. Changing an endpoint, API key or model pauses automatic requests for that service until you confirm again.
+- The Alibaba Cloud Model Studio preview model has retired. To continue using Model Studio, select it again in the AI provider settings and confirm pricing for the production model. The app will not switch you to a paid model automatically.
+- The default local estimate limit for Model Studio filtering is CNY 0.10 per day. Concurrent requests reserve their estimated usage in advance. Missing or invalid usage data falls back to an estimate. Automatic requests pause when the provider reports insufficient funds or exhausted quota. Local estimates cannot guarantee zero charges. Your provider determines the actual bill. Manual connection tests may incur charges outside the local estimate.
+- Enable the new in-app mini player in playback settings to keep watching when you return to the list. Drag to move it or tap the video to reopen the details page. Back exits fullscreen first. Paused or finished videos stay closed. This option is off by default and works independently of background picture-in-picture.

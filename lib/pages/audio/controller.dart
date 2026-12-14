@@ -374,6 +374,10 @@ class AudioController extends GetxController
     String? referer,
     http_model.Volume? volume,
   }) async {
+    if (PlPlayerController.closeMiniPlayer() case final closing?) {
+      await closing;
+      if (isClosed) return;
+    }
     await _initPlayerIfNeeded();
     if (player == null) return;
     player!.setMediaHeader(

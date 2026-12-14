@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:PiliPlus/common/widgets/dialog/dialog.dart';
 import 'package:PiliPlus/common/widgets/dialog/text_input_dialog.dart';
 import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
 import 'package:PiliPlus/common/widgets/view_safe_area.dart';
 import 'package:PiliPlus/pages/cognitive_filter/widgets.dart';
 import 'package:PiliPlus/utils/cognitive_filter/ai/calibration/calibration_service.dart';
+import 'package:PiliPlus/utils/cognitive_filter/ai/llm_provider.dart';
+import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,8 +28,47 @@ class _CalibrationSettingsPageState extends State<CalibrationSettingsPage> {
   late bool _auto = Pref.cfCalibAuto;
   late int _poolCap = Pref.cfCalibPoolCap;
   late int _cap = Pref.cfCalibBankCap;
+  late final StreamSubscription<dynamic> _autoSubscription;
 
-  void _setAuto(bool value) {
+  @override
+  void initState() {
+    super.initState();
+    _autoSubscription = GStorage.setting
+        .watch(key: SettingBoxKey.cfCalibAuto)
+        .listen((_) {
+          if (mounted) setState(() => _auto = Pref.cfCalibAuto);
+        });
+  }
+
+  @override
+  void dispose() {
+    _autoSubscription.cancel();
+    super.dispose();
+  }
+
+  Future<void> _setAuto(bool value) async {
+    if (value) {
+      if (!isValidApiBaseUrl(Pref.cfLlmBaseUrl) ||
+          Pref.cfLlmApiKey.trim().isEmpty ||
+          Pref.cfLlmModel.trim().isEmpty) {
+        await showConfirmDialog(
+          context: context,
+          title: const Text('请先配置整理接口'),
+          content: const Text('请在 AI 提供商中填写整理接口地址、模型和 API Key'),
+        );
+        return;
+      }
+      final confirmed = await showConfirmDialog(
+        context: context,
+        title: const Text('开启后台自动整理'),
+        content: SingleChildScrollView(
+          child: Text(
+            '后台会向整理服务发送收集的内容\n服务：${Uri.tryParse(Pref.cfLlmBaseUrl.trim())?.host ?? '未配置'}\n模型：${Pref.cfLlmModel}\n调用可能产生费用，账单以服务商为准',
+          ),
+        ),
+      );
+      if (!mounted || !confirmed) return;
+    }
     Pref.cfCalibAuto = value;
     setState(() => _auto = value);
     CalibrationService.instance.onSettingsChanged();

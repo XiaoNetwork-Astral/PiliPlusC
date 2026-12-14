@@ -13,12 +13,8 @@ enum LlmApiFormat {
 
 /// 判定接口的提供商
 enum JudgeProvider {
-  typesafe(
-    'TypeSafe 官方',
-    'https://api.typesafe.ai/v1/systemone',
-    'jev-latest',
-  ),
-  bailian('阿里百炼', null, 'decision-model-preview'),
+  typesafe('TypeSafe 官方', 'https://api.typesafe.ai/v1/systemone', 'jev-latest'),
+  bailian('阿里百炼', null, 'decision-model'),
   custom('自定义接口', null, null);
 
   const JudgeProvider(this.label, this.baseUrl, this.model);
@@ -134,6 +130,11 @@ bool isDeepSeekHost(String baseUrl) {
 bool isBailianJudgeHost(String baseUrl) {
   return _hostIn(_hostOf(baseUrl), 'maas.aliyuncs.com');
 }
+
+bool usesBailianPricing(String baseUrl) => isBailianJudgeHost(baseUrl);
+
+bool isRetiredBailianModel(String baseUrl, String model) =>
+    isBailianJudgeHost(baseUrl) && model.trim() == 'decision-model-preview';
 
 /// 判定接口单次请求的题数上限；阿里百炼限制 16 题，其它地址返回 null
 /// 表示沿用默认上限

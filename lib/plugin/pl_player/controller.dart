@@ -1,4 +1,5 @@
-import 'dart:async' show StreamSubscription, Timer, unawaited;
+import 'dart:async'
+    show StreamSubscription, Timer, scheduleMicrotask, unawaited;
 import 'dart:convert' show ascii, utf8;
 import 'dart:io' show Platform;
 import 'dart:math' show max, min;
@@ -44,6 +45,7 @@ import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
 import 'package:PiliPlus/utils/ios/pip_helper.dart';
+import 'package:PiliPlus/utils/mobile_observer.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
@@ -55,7 +57,8 @@ import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:archive/archive.dart' show getCrc32;
 import 'package:canvas_danmaku/canvas_danmaku.dart';
 import 'package:easy_debounce/easy_throttle.dart';
-import 'package:flutter/foundation.dart' show clampDouble, kDebugMode;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, ValueNotifier, clampDouble, kDebugMode;
 import 'package:flutter/services.dart'
     show DeviceOrientation, HapticFeedback, KeyDownEvent;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -75,11 +78,185 @@ import 'package:window_manager/window_manager.dart';
 typedef PlayCallback = Future<void>? Function();
 typedef PlayOwner = ({String tag, Type? type});
 
+class MiniPlayerSession with WidgetsBindingObserver {
+  MiniPlayerSession._(
+    this.player,
+    this._openDetail,
+    this._onCompleted,
+    this._onClose,
+  );
+
+  final PlPlayerController player;
+  final Future<void>? Function(MiniPlayerSession) _openDetail;
+  final VoidCallback _onCompleted;
+  final VoidCallback _onClose;
+  bool _openingDetail = false;
+  bool _pausedForBackground = false;
+
+  bool get isActive => PlPlayerController._miniPlayerSession == this;
+
+  Future<void> restore() async {
+    if (_openingDetail || !isActive) return;
+    _openingDetail = true;
+    PlPlayerController._miniPlayer.value = null;
+    try {
+      await _openDetail(this);
+    } finally {
+      _openingDetail = false;
+      if (isActive) PlPlayerController._miniPlayer.value = this;
+    }
+  }
+
+  void close() {
+    if (isActive) {
+      player._closeMiniPlayer();
+    }
+  }
+
+  void _finish() {
+    try {
+      _onClose();
+    } catch (error) {
+      if (kDebugMode) debugPrint('close mini player: $error');
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!isActive ||
+        (Platform.isIOS && IOSPipHelper.isActive) ||
+        player.continuePlayInBackground.value) {
+      return;
+    }
+    if (state == .paused || state == .detached) {
+      if (player.videoPlayerController?.state.playing == true) {
+        _pausedForBackground = true;
+        player.pause();
+      }
+    } else if (state == .resumed && _pausedForBackground) {
+      _pausedForBackground = false;
+      player.play();
+    }
+  }
+}
+
 class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   Player? _videoPlayerController;
   VideoController? _videoController;
 
   static PlPlayerController? _instance;
+
+  static final _miniPlayer = ValueNotifier<MiniPlayerSession?>(null);
+  static ValueListenable<MiniPlayerSession?> get miniPlayer => _miniPlayer;
+  static MiniPlayerSession? _miniPlayerSession;
+  Future<void>? _closingMiniPlayer;
+
+  bool get isInMiniPlayer => _miniPlayerSession?.player == this;
+
+  bool get canEnterMiniPlayer =>
+      !_isCloseAll &&
+      !isLive &&
+      !isFullScreen.value &&
+      !_fsProcessing &&
+      !controlsLock.value &&
+      !isPipMode &&
+      !(Platform.isIOS && IOSPipHelper.isActive) &&
+      !processing &&
+      playerStatus.isPlaying &&
+      _videoPlayerController?.state.playing == true &&
+      _videoController != null;
+
+  void enterMiniPlayer({
+    required Future<Object?> afterDetailTransition,
+    required Future<void>? Function(MiniPlayerSession) openDetail,
+    required VoidCallback onCompleted,
+    required VoidCallback onClose,
+  }) {
+    final session = MiniPlayerSession._(this, openDetail, onCompleted, onClose);
+    _miniPlayerSession = session;
+    addObserverMobile(session);
+    if (WidgetsBinding.instance.lifecycleState case final state?) {
+      session.didChangeAppLifecycleState(state);
+    }
+    setPlayCallBack(null);
+    onFullScreenChanged = null;
+    _disableAutoEnterPip();
+    if (removeSafeArea) showSystemBar();
+    if (Platform.isAndroid && !setSystemBrightness) {
+      ScreenBrightnessPlatform.instance.resetApplicationScreenBrightness();
+    }
+
+    // The detail route keeps its texture during the reverse transition.
+    unawaited(
+      afterDetailTransition.then((_) {
+        if (!session.isActive) return;
+        danmakuController = null;
+        _miniPlayer.value = session;
+      }),
+    );
+  }
+
+  static PlPlayerController? takeMiniPlayer(MiniPlayerSession session) {
+    if (_miniPlayerSession != session) return null;
+    _removeMiniPlayer(session);
+    return session.player
+      ..visible = true
+      ..showDanmaku = true;
+  }
+
+  static Future<void>? closeMiniPlayer() {
+    final player = _instance;
+    player?._closeMiniPlayer();
+    return player?._closingMiniPlayer;
+  }
+
+  static void _removeMiniPlayer(MiniPlayerSession session) {
+    _miniPlayerSession = null;
+    removeObserverMobile(session);
+    // A detail page can claim the player while the navigator builds that page.
+    scheduleMicrotask(() {
+      if (_miniPlayer.value == session) _miniPlayer.value = null;
+    });
+  }
+
+  void _closeMiniPlayer() {
+    final session = _miniPlayerSession;
+    if (session == null || session.player != this) return;
+    _removeMiniPlayer(session);
+    session._finish();
+    final closing = _releaseMiniPlayer();
+    _closingMiniPlayer = closing;
+    unawaited(
+      closing.whenComplete(() {
+        if (_closingMiniPlayer == closing) _closingMiniPlayer = null;
+      }),
+    );
+  }
+
+  Future<void> _releaseMiniPlayer() async {
+    try {
+      if (!playerStatus.isCompleted) {
+        makeHeartBeat(
+          positionInMilliseconds ~/ 1000,
+          type: .completed,
+          isManual: true,
+        );
+      }
+      if (playerStatus.isPlaying) await pause();
+    } catch (error) {
+      if (kDebugMode) debugPrint('pause mini player: $error');
+    } finally {
+      if (_instance == this && !isCloseAll) {
+        dispose(preserveOtherMedia: true);
+      }
+    }
+  }
+
+  void restoreAutoPip() {
+    if (_isAutoEnterPip && _isCurrVideoPage && playerStatus.isPlaying) {
+      enterPip(autoEnter: true);
+    }
+  }
 
   PlayerStatus playerStatus = .paused;
 
@@ -363,6 +540,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   bool get isAutoEnterPip => _isAutoEnterPip;
 
   static bool get _isCurrVideoPage {
+    if (_miniPlayerSession != null) return false;
     final routing = Get.routing;
     if (routing.route is! GetPageRoute) {
       return false;
@@ -642,6 +820,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   void _onOrientationChanged(OrientationParams param) {
     _orientation = param.orientation;
+    if (isInMiniPlayer) return;
     if (Platform.isIOS && !visible) return;
     if (!_initialOrientationHandled) {
       _initialOrientationHandled = true;
@@ -730,8 +909,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   static PlPlayerController getInstance({bool isLive = false}) {
     // 如果实例尚未创建，则创建一个新实例
     return (_instance ??= PlPlayerController._())
-      ..isLive = isLive
-      .._playerCount += 1;
+      .._playerCount += 1
+      .._closeMiniPlayer()
+      ..isLive = isLive;
   }
 
   String? _activeVideoContextKey;
@@ -781,6 +961,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }) async {
     try {
       _processing = true;
+      _closeMiniPlayer();
+      if (_closingMiniPlayer case final closing?) {
+        await closing;
+      }
       final nextVideoContextKey =
           '${videoType ?? VideoType.ugc}:$bvid:$cid:$epid:$seasonId';
       final shouldResetTempSettings =
@@ -1144,6 +1328,14 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           }
 
           makeHeartBeat(-1, type: .completed);
+          if (_miniPlayerSession case final session?
+              when session.player == this) {
+            scheduleMicrotask(() {
+              if (!session.isActive) return;
+              session._onCompleted();
+              session.close();
+            });
+          }
         }
       }),
 
@@ -1941,7 +2133,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     Get.until((route) => route.isFirst);
   }
 
-  void dispose() {
+  void dispose({bool preserveOtherMedia = false}) {
+    if (_miniPlayerSession case final session?
+        when _isCloseAll && session.player == this) {
+      _removeMiniPlayer(session);
+      session._finish();
+    }
     // 每次减1，最后销毁
     resetScreenRotation();
     cancelLongPressTimer();
@@ -2002,7 +2199,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _videoPlayerController = null;
     _videoController = null;
     _instance = null;
-    videoPlayerServiceHandler?.clear();
+    if (preserveOtherMedia) {
+      videoPlayerServiceHandler?.clearIfNeeded();
+    } else {
+      videoPlayerServiceHandler?.clear();
+    }
   }
 
   static void updatePlayCount() {

@@ -44,6 +44,43 @@ class _FakeChat {
 }
 
 void main() {
+  test(
+    'billing failure aborts immediately and leaves the pool untouched',
+    () async {
+      final fake = _FakeChat(
+        (_, __) async => throw const LlmException(LlmErrorKind.billing, '余额不足'),
+      );
+      final result = await runRound(
+        pool: _pool(6),
+        chat: fake.call,
+        isBlockedForUpload: (_) => false,
+        otherRetries: 5,
+        retryDelay: Duration.zero,
+      );
+      expect(fake.calls, hasLength(1));
+      expect(result.abortedBy, LlmErrorKind.billing);
+      expect(result.usedIds, isEmpty);
+      expect(result.droppedIds, isEmpty);
+    },
+  );
+
+  test('cancellation after failed request prevents queued retry', () async {
+    var enabled = true;
+    final fake = _FakeChat((_, __) async {
+      enabled = false;
+      throw const LlmException(LlmErrorKind.network, '断开');
+    });
+    final result = await runRound(
+      pool: _pool(6),
+      chat: fake.call,
+      isBlockedForUpload: (_) => false,
+      isCancelled: () => !enabled,
+      retryDelay: Duration.zero,
+    );
+    expect(fake.calls, hasLength(1));
+    expect(result.cancelled, isTrue);
+  });
+
   test('取样时一个来源再大也只占均摊份额', () async {
     final big = <PoolItem>[
       for (var i = 0; i < 100; i++)

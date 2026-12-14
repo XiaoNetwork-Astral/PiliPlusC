@@ -913,6 +913,9 @@ abstract final class Pref {
   static bool get fullScreenGestureReverse =>
       _setting.get(SettingBoxKey.fullScreenGestureReverse, defaultValue: false);
 
+  static bool get autoMiniPlayerOnBack =>
+      _setting.get(SettingBoxKey.autoMiniPlayerOnBack, defaultValue: false);
+
   static bool get autoPiP =>
       _setting.get(SettingBoxKey.autoPiP, defaultValue: false);
 
@@ -1304,27 +1307,39 @@ abstract final class Pref {
   static set cfRuleFilterEnabled(bool value) =>
       _setting.put(SettingBoxKey.cfRuleFilterEnabled, value);
 
-  static bool get cfAiFilterEnabled =>
-      _setting.get(SettingBoxKey.cfAiFilterEnabled, defaultValue: false);
+  // Only the new local opt-in keys can authorize automatic requests.
+  // A new activation invalidates work queued under the previous settings.
+  static int _judgeSession = 0;
+  static int get judgeSession => _judgeSession;
 
-  static set cfAiFilterEnabled(bool value) =>
-      _setting.put(SettingBoxKey.cfAiFilterEnabled, value);
+  static bool get cfAiFilterEnabled =>
+      _setting.get(SettingBoxKey.cfAiFilterEnabled) == true &&
+      !isRetiredBailianModel(cfApiBaseUrl, cfApiModel);
+
+  static set cfAiFilterEnabled(bool value) {
+    _judgeSession++;
+    _setting.put(SettingBoxKey.cfAiFilterEnabled, value);
+  }
 
   static String get cfApiBaseUrl => _setting.get(
     SettingBoxKey.cfApiBaseUrl,
     defaultValue: 'https://api.typesafe.ai/v1/systemone',
   );
 
-  static set cfApiBaseUrl(String value) =>
-      _setting.put(SettingBoxKey.cfApiBaseUrl, value);
+  static set cfApiBaseUrl(String value) {
+    if (value != cfApiBaseUrl && cfAiFilterEnabled) cfAiFilterEnabled = false;
+    _setting.put(SettingBoxKey.cfApiBaseUrl, value);
+  }
 
   static String get cfApiModel => _setting.get(
     SettingBoxKey.cfApiModel,
     defaultValue: 'jev-latest',
   );
 
-  static set cfApiModel(String value) =>
-      _setting.put(SettingBoxKey.cfApiModel, value);
+  static set cfApiModel(String value) {
+    if (value != cfApiModel && cfAiFilterEnabled) cfAiFilterEnabled = false;
+    _setting.put(SettingBoxKey.cfApiModel, value);
+  }
 
   /// 判定接口的提供商；没存过时按接口地址推断，老用户设置不变
   static JudgeProvider get cfApiProvider {
@@ -1354,8 +1369,10 @@ abstract final class Pref {
   static String get cfApiKey =>
       _setting.get(SettingBoxKey.cfApiKey, defaultValue: '');
 
-  static set cfApiKey(String value) =>
-      _setting.put(SettingBoxKey.cfApiKey, value);
+  static set cfApiKey(String value) {
+    if (value != cfApiKey && cfAiFilterEnabled) cfAiFilterEnabled = false;
+    _setting.put(SettingBoxKey.cfApiKey, value);
+  }
 
   /// AI 接口的代理类型：0 不用代理，1 HTTP，2 SOCKS5；坏数据回落为 0
   static int get cfApiProxyType {
@@ -1406,7 +1423,31 @@ abstract final class Pref {
     ],
   );
 
-  /// 每日 AI 用量上限（美元），0 表示不限制
+  // Separate local estimate for Bailian in CNY. Zero means unlimited.
+  static double get cfBailianDailyCapCny {
+    final value = _setting.get(SettingBoxKey.cfBailianDailyCapCny);
+    if (value is num && value.isFinite && value >= 0) return value.toDouble();
+    return 0.10;
+  }
+
+  static set cfBailianDailyCapCny(double value) {
+    if (value.isFinite && value >= 0) {
+      _setting.put(SettingBoxKey.cfBailianDailyCapCny, value);
+    }
+  }
+
+  static String get cfBailianUsageDay =>
+      _setting.get(SettingBoxKey.cfBailianUsageDay, defaultValue: '');
+
+  static set cfBailianUsageDay(String value) =>
+      _setting.put(SettingBoxKey.cfBailianUsageDay, value);
+
+  static int get cfBailianUsageInputTokens =>
+      _usageInt(SettingBoxKey.cfBailianUsageInputTokens);
+
+  static set cfBailianUsageInputTokens(int value) =>
+      _setting.put(SettingBoxKey.cfBailianUsageInputTokens, _nonNegative(value));
+
   static double get cfAiDailyCapUsd {
     final value = _setting.get(
       SettingBoxKey.cfAiDailyCapUsd,
@@ -1534,16 +1575,20 @@ abstract final class Pref {
         : 'https://api.deepseek.com';
   }
 
-  static set cfLlmBaseUrl(String value) =>
-      _setting.put(SettingBoxKey.cfLlmBaseUrl, value);
+  static set cfLlmBaseUrl(String value) {
+    if (value != cfLlmBaseUrl && cfCalibAuto) cfCalibAuto = false;
+    _setting.put(SettingBoxKey.cfLlmBaseUrl, value);
+  }
 
   static String get cfLlmApiKey {
     final value = _setting.get(SettingBoxKey.cfLlmApiKey);
     return value is String ? value : '';
   }
 
-  static set cfLlmApiKey(String value) =>
-      _setting.put(SettingBoxKey.cfLlmApiKey, value);
+  static set cfLlmApiKey(String value) {
+    if (value != cfLlmApiKey && cfCalibAuto) cfCalibAuto = false;
+    _setting.put(SettingBoxKey.cfLlmApiKey, value);
+  }
 
   static String get cfLlmModel {
     final value = _setting.get(SettingBoxKey.cfLlmModel);
@@ -1552,8 +1597,10 @@ abstract final class Pref {
         : 'deepseek-flash';
   }
 
-  static set cfLlmModel(String value) =>
-      _setting.put(SettingBoxKey.cfLlmModel, value);
+  static set cfLlmModel(String value) {
+    if (value != cfLlmModel && cfCalibAuto) cfCalibAuto = false;
+    _setting.put(SettingBoxKey.cfLlmModel, value);
+  }
 
   /// 整理接口的提供商；没存过时按接口地址推断，老用户设置不变
   static OrganizeProvider get cfLlmProvider {
@@ -1692,10 +1739,8 @@ abstract final class Pref {
       _setting.put(SettingBoxKey.cfLlmUsageOutputTokens, _nonNegative(value));
 
   /// 校准向导是否在后台自动整理题目
-  static bool get cfCalibAuto {
-    final value = _setting.get(SettingBoxKey.cfCalibAuto);
-    return value is bool ? value : true;
-  }
+  static bool get cfCalibAuto =>
+      _setting.get(SettingBoxKey.cfCalibAuto) == true;
 
   static set cfCalibAuto(bool value) =>
       _setting.put(SettingBoxKey.cfCalibAuto, value);

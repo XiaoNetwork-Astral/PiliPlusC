@@ -33,10 +33,11 @@ enum JevErrorKind {
 /// [message] 是给用户看的简短说明，可能是接口/网络的原始信息（状态码、
 /// 响应正文片段、异常类型和消息），不含 API Key。
 class JevException implements Exception {
-  const JevException(this.kind, this.message);
+  const JevException(this.kind, this.message, {this.isBillingFailure = false});
 
   final JevErrorKind kind;
   final String message;
+  final bool isBillingFailure;
 
   @override
   String toString() => 'JevException(${kind.name}): $message';
@@ -44,7 +45,13 @@ class JevException implements Exception {
 
 /// 测试连接的结果
 class JevTestResult {
-  const JevTestResult({required this.ok, required this.message});
+  const JevTestResult({
+    required this.ok,
+    required this.message,
+    this.isBillingFailure = false,
+  });
+
+  final bool isBillingFailure;
 
   final bool ok;
   final String message;
@@ -186,7 +193,11 @@ abstract final class JevClient {
         message: '连接成功，用时 ${stopwatch.elapsedMilliseconds} 毫秒',
       );
     } on JevException catch (error) {
-      return JevTestResult(ok: false, message: error.message);
+      return JevTestResult(
+        ok: false,
+        message: error.message,
+        isBillingFailure: error.isBillingFailure,
+      );
     } catch (error) {
       return JevTestResult(
         ok: false,
@@ -231,6 +242,13 @@ abstract final class JevClient {
           result[key] = value;
         }
       });
+      if (result['answers'] == null && isBillingFailure(body: result)) {
+        throw const JevException(
+          JevErrorKind.badRequest,
+          '余额不足或额度已用完',
+          isBillingFailure: true,
+        );
+      }
       return result;
     } on FormatException {
       throw JevException(
@@ -264,6 +282,17 @@ abstract final class JevClient {
   }) {
     final message = describeDioError(error, secrets: secrets);
     final status = error.response?.statusCode;
+    final billing = isBillingFailure(
+      statusCode: status,
+      body: error.response?.data,
+    );
+    if (billing) {
+      return JevException(
+        JevErrorKind.badRequest,
+        message,
+        isBillingFailure: true,
+      );
+    }
     if (status != null) {
       if (status == 401 || status == 403) {
         return JevException(JevErrorKind.auth, message);

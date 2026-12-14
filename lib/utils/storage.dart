@@ -28,6 +28,8 @@ abstract final class GStorage {
 
   /// 只属于本机的用量计数，不写入备份，导入时保留本机原值
   static const Set<String> _deviceLocalSettingKeys = {
+    SettingBoxKey.cfBailianUsageDay,
+    SettingBoxKey.cfBailianUsageInputTokens,
     SettingBoxKey.cfAiUsageDay,
     SettingBoxKey.cfAiUsageInputTokens,
     SettingBoxKey.cfLlmUsageDay,
@@ -35,6 +37,14 @@ abstract final class GStorage {
     SettingBoxKey.cfLlmUsageOutputTokens,
     SettingBoxKey.cfStatsBlocked,
     SettingBoxKey.cfStatsSince,
+  };
+
+  // Neither backups nor a settings reset can grant permission to spend.
+  static const _consentKeys = {
+    SettingBoxKey.cfAiFilterEnabled,
+    SettingBoxKey.cfCalibAuto,
+    'cfAiFilterEnabled',
+    'cfCalibAuto',
   };
 
   static late final Box<UserInfoData> userInfo;
@@ -100,7 +110,8 @@ abstract final class GStorage {
 
   static String exportAllSettings() {
     // 密码不进备份，换设备后需要重新输入；用量计数只属于本机
-    final settings = Map<String, dynamic>.from(setting.toMap());
+    final settings = Map<String, dynamic>.from(setting.toMap())
+      ..removeWhere((key, _) => _consentKeys.contains(key));
     for (final key in _secretSettingKeys) {
       settings.remove(key);
     }
@@ -161,7 +172,7 @@ abstract final class GStorage {
     }
     final data = <String, dynamic>{};
     value.forEach((key, val) {
-      if (key is String) data[key] = val;
+      if (key is String && !_consentKeys.contains(key)) data[key] = val;
     });
 
     final secrets = <String, dynamic>{};

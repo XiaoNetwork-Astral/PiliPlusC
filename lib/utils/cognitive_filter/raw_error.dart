@@ -71,3 +71,18 @@ String _bodyText(Object? data) {
   }
   return '';
 }
+
+/// Detect explicit billing failures without treating ordinary rate limits as debt.
+bool isBillingFailure({int? statusCode, Object? body}) {
+  if (statusCode == 402) return true;
+  final text = body?.toString().toLowerCase() ?? '';
+  return text.contains('arrearage') ||
+      text.contains('allocationquota.freetieronly') ||
+      text.contains('insufficient_quota') ||
+      text.contains('insufficient_balance') ||
+      text.contains('insufficient balance') ||
+      text.contains('欠费') ||
+      text.contains('余额不足') ||
+      text.contains('免费额度已用完') ||
+      text.contains('免费额度耗尽');
+}

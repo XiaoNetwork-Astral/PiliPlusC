@@ -37,6 +37,9 @@ enum LlmErrorKind {
 
   /// 已达整理接口的今日费用上限
   budget,
+
+  /// Provider account balance or free allocation is exhausted.
+  billing,
 }
 
 /// 大模型调用异常
@@ -49,6 +52,7 @@ class LlmException implements Exception {
   final LlmErrorKind kind;
   final String message;
   final int? statusCode;
+  bool get isBillingFailure => kind == LlmErrorKind.billing;
 
   @override
   String toString() {
@@ -654,7 +658,7 @@ class LlmClient {
       ),
     );
     return LlmException(
-      switch (type) {
+      isBillingFailure(body: payload) ? LlmErrorKind.billing : switch (type) {
         'authentication_error' || 'permission_error' => LlmErrorKind.auth,
         'rate_limit_error' => LlmErrorKind.rateLimit,
         'invalid_request_error' => LlmErrorKind.refused,
@@ -859,6 +863,9 @@ class LlmClient {
       return _cancelledException();
     }
     final status = error.response?.statusCode;
+    if (isBillingFailure(statusCode: status, body: error.response?.data)) {
+      return LlmException(LlmErrorKind.billing, message, statusCode: status);
+    }
     if (status != null) {
       if (status == 401 || status == 403) {
         return LlmException(

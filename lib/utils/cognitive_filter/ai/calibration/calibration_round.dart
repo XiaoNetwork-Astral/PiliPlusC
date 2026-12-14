@@ -206,6 +206,7 @@ Future<RoundResult> runRound({
     var outputFailures = 0;
     var otherFailures = 0;
     while (true) {
+      if (isCancelled?.call() ?? false) return cancelledResult();
       try {
         final reply = await chat(messages);
         // 停止请求可能在等回复时到达，晚到的回复直接丢掉
@@ -229,7 +230,9 @@ Future<RoundResult> runRound({
         if (kind == LlmErrorKind.cancelled) {
           return cancelledResult();
         }
-        if (kind == LlmErrorKind.auth || kind == LlmErrorKind.budget) {
+        if (kind == LlmErrorKind.auth ||
+            kind == LlmErrorKind.budget ||
+            kind == LlmErrorKind.billing) {
           abortedBy = kind;
           abortMessage = llmErrorMessage(error);
           abort = true;

@@ -1,4 +1,5 @@
 import 'package:PiliPlus/common/widgets/dialog/text_input_dialog.dart';
+import 'package:PiliPlus/common/widgets/dialog/dialog.dart';
 import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
 import 'package:PiliPlus/common/widgets/view_safe_area.dart';
 import 'package:PiliPlus/pages/cognitive_filter/widgets.dart';
@@ -137,13 +138,14 @@ class _FilterProviderPageState extends State<FilterProviderPage> {
   }
 
   Future<void> _editDailyCap() async {
-    final cap = Pref.cfAiDailyCapUsd;
+    final bailian = usesBailianPricing(Pref.cfApiBaseUrl);
+    final cap = bailian ? Pref.cfBailianDailyCapCny : Pref.cfAiDailyCapUsd;
     final result = await showTextInputDialog(
       context: context,
       title: '每日用量上限',
-      initialValue: cap > 0 ? _formatUsd(cap) : '0',
+      initialValue: _formatCap(cap),
       hintText: '0 表示不限制',
-      suffixText: '美元',
+      suffixText: bailian ? '元' : '美元',
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
       validator: (value) {
         final number = double.tryParse(value);
@@ -154,7 +156,11 @@ class _FilterProviderPageState extends State<FilterProviderPage> {
       },
     );
     if (result == null) return;
-    Pref.cfAiDailyCapUsd = double.parse(result);
+    if (bailian) {
+      Pref.cfBailianDailyCapCny = double.parse(result);
+    } else {
+      Pref.cfAiDailyCapUsd = double.parse(result);
+    }
     if (!mounted) return;
     setState(() {});
   }
@@ -164,7 +170,7 @@ class _FilterProviderPageState extends State<FilterProviderPage> {
     final result = await showTextInputDialog(
       context: context,
       title: '每日用量上限',
-      initialValue: cap > 0 ? _formatMoney(cap) : '0',
+      initialValue: _formatCap(cap),
       hintText: '0 表示不限制',
       suffixText: '元',
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -235,10 +241,9 @@ class _FilterProviderPageState extends State<FilterProviderPage> {
     return text.replaceFirst(RegExp(r'\.?0+$'), '');
   }
 
-  String _formatUsd(double value) {
-    final text = value.toStringAsFixed(3);
-    return text.replaceFirst(RegExp(r'\.?0+$'), '');
-  }
+  // Never round a positive limit to zero: zero disables the cap.
+  String _formatCap(double value) =>
+      value.toString().replaceFirst(RegExp(r'\.0$'), '');
 
   @override
   Widget build(BuildContext context) {
@@ -253,6 +258,7 @@ class _FilterProviderPageState extends State<FilterProviderPage> {
             _EndpointSection(
               store: _judgeStore,
               test: _testJudge,
+              onChanged: () => setState(() {}),
               extra: [
                 CfTile(
                   icon: Icons.timer_outlined,
@@ -263,12 +269,17 @@ class _FilterProviderPageState extends State<FilterProviderPage> {
                 CfTile(
                   icon: Icons.savings_outlined,
                   title: '每日用量上限',
-                  subtitle:
-                      '今日已用 \$${AiFilterRuntime.instance.usdToday.toStringAsFixed(3)}',
+                  subtitle: usesBailianPricing(Pref.cfApiBaseUrl)
+                      ? '今日本机估算 ¥${AiFilterRuntime.instance.bailianCnyToday.toStringAsFixed(3)}，账单以服务商为准'
+                      : '今日本机估算 \$${AiFilterRuntime.instance.usdToday.toStringAsFixed(3)}，账单以服务商为准',
                   trailing: Text(
-                    Pref.cfAiDailyCapUsd > 0
-                        ? '\$${_formatUsd(Pref.cfAiDailyCapUsd)}'
-                        : '不限制',
+                    usesBailianPricing(Pref.cfApiBaseUrl)
+                        ? (Pref.cfBailianDailyCapCny > 0
+                              ? '¥${_formatCap(Pref.cfBailianDailyCapCny)}'
+                              : '不限制')
+                        : (Pref.cfAiDailyCapUsd > 0
+                              ? '\$${_formatCap(Pref.cfAiDailyCapUsd)}'
+                              : '不限制'),
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   onTap: _editDailyCap,
@@ -310,10 +321,10 @@ class _FilterProviderPageState extends State<FilterProviderPage> {
                   icon: Icons.savings_outlined,
                   title: '每日用量上限',
                   subtitle:
-                      '今日已用 ¥${_formatMoney(CalibrationService.instance.llmCostCnyToday)}',
+                      '今日本机估算 ¥${_formatMoney(CalibrationService.instance.llmCostCnyToday)}，账单以服务商为准',
                   trailing: Text(
                     Pref.cfLlmDailyCapCny > 0
-                        ? '¥${_formatMoney(Pref.cfLlmDailyCapCny)}'
+                        ? '¥${_formatCap(Pref.cfLlmDailyCapCny)}'
                         : '不限制',
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
@@ -338,6 +349,11 @@ class _FilterProviderPageState extends State<FilterProviderPage> {
         timeout: Duration(seconds: _timeout),
         proxy: store.proxy,
       );
+      if (result.isBillingFailure && store.getApiKey() == apiKey) {
+        Pref.cfAiFilterEnabled = false;
+        CalibrationService.instance.onSettingsChanged();
+        return '余额不足或额度已用完，AI 屏蔽已暂停';
+      }
       final message = result.message.isEmpty
           ? (result.ok ? '连接成功' : '连接失败')
           : result.message;
@@ -360,6 +376,11 @@ class _FilterProviderPageState extends State<FilterProviderPage> {
       ).test();
       return '连接成功，用时 ${elapsed.inMilliseconds} 毫秒';
     } on LlmException catch (error) {
+      if (error.isBillingFailure) {
+        Pref.cfCalibAuto = false;
+        CalibrationService.instance.onSettingsChanged();
+        return '余额不足或额度已用完，后台自动整理已暂停';
+      }
       return error.message;
     } catch (error) {
       return truncateError(
@@ -375,6 +396,7 @@ class _EndpointSection extends StatefulWidget {
     required this.store,
     required this.test,
     this.extra = const <Widget>[],
+    this.onChanged,
   });
 
   final _EndpointStore store;
@@ -384,6 +406,7 @@ class _EndpointSection extends StatefulWidget {
 
   /// 接口设置下面追加的行，比如超时与用量上限
   final List<Widget> extra;
+  final VoidCallback? onChanged;
 
   @override
   State<_EndpointSection> createState() => _EndpointSectionState();
@@ -400,6 +423,20 @@ class _EndpointSectionState extends State<_EndpointSection> {
 
   _EndpointStore get _store => widget.store;
 
+  void _save(VoidCallback save) {
+    final wasEnabled = _store.judge ? Pref.cfAiFilterEnabled : Pref.cfCalibAuto;
+    save();
+    final isEnabled = _store.judge ? Pref.cfAiFilterEnabled : Pref.cfCalibAuto;
+    if (wasEnabled && !isEnabled) {
+      CalibrationService.instance.onSettingsChanged();
+      SmartDialog.showToast(
+        _store.judge ? '判定配置已更改，AI 屏蔽已暂停，请重新开启' : '整理配置已更改，后台自动整理已暂停，请重新开启',
+      );
+    }
+    setState(() {});
+    widget.onChanged?.call();
+  }
+
   String? _validateUrl(String value) {
     if (value.isEmpty) return '地址不能为空';
     if (!value.startsWith('http://') && !value.startsWith('https://')) {
@@ -412,12 +449,12 @@ class _EndpointSectionState extends State<_EndpointSection> {
     if (_store.judge) {
       final provider = JudgeProvider.values.byName(_store.getProvider());
       return provider == JudgeProvider.custom
-          ? _store.getBaseUrl()
+          ? (Uri.tryParse(_store.getBaseUrl().trim())?.host ?? '')
           : provider.label;
     }
     final provider = OrganizeProvider.values.byName(_store.getProvider());
     return provider == OrganizeProvider.custom
-        ? _store.getBaseUrl()
+        ? (Uri.tryParse(_store.getBaseUrl().trim())?.host ?? '')
         : provider.label;
   }
 
@@ -425,12 +462,14 @@ class _EndpointSectionState extends State<_EndpointSection> {
     if (_store.judge) {
       final result = await showDialog<JudgeProvider>(
         context: context,
-        builder: (context) => SelectDialog<JudgeProvider>(
-          title: '提供商',
-          value: JudgeProvider.values.byName(_store.getProvider()),
-          values: <(JudgeProvider, String)>[
+        builder: (context) => SimpleDialog(
+          title: const Text('提供商'),
+          children: [
             for (final provider in JudgeProvider.values)
-              (provider, provider.label),
+              SimpleDialogOption(
+                onPressed: () => Navigator.of(context).pop(provider),
+                child: Text(provider.label),
+              ),
           ],
         ),
       );
@@ -438,10 +477,11 @@ class _EndpointSectionState extends State<_EndpointSection> {
       if (!mounted) return;
       switch (result) {
         case JudgeProvider.typesafe:
-          _store.setProvider(result.name);
-          _store.setBaseUrl(result.baseUrl!);
-          _store.setModel(result.model!);
-          setState(() {});
+          _save(() {
+            _store.setProvider(result.name);
+            _store.setBaseUrl(result.baseUrl!);
+            _store.setModel(result.model!);
+          });
         case JudgeProvider.bailian:
           await _editBailian();
         case JudgeProvider.custom:
@@ -474,11 +514,12 @@ class _EndpointSectionState extends State<_EndpointSection> {
   }
 
   void _applyOrganizePreset(OrganizeProvider provider) {
-    _store.setProvider(provider.name);
-    _store.setBaseUrl(provider.baseUrl!);
-    _store.setModel(provider.model!);
-    _store.setApiFormat?.call(provider.format!);
-    setState(() {});
+    _save(() {
+      _store.setProvider(provider.name);
+      _store.setBaseUrl(provider.baseUrl!);
+      _store.setModel(provider.model!);
+      _store.setApiFormat?.call(provider.format!);
+    });
   }
 
   Future<void> _editBailian() async {
@@ -490,10 +531,19 @@ class _EndpointSectionState extends State<_EndpointSection> {
       validator: (value) => value.isEmpty ? '业务空间 ID 不能为空' : null,
     );
     if (!mounted || result == null) return;
-    _store.setProvider(JudgeProvider.bailian.name);
-    _store.setBaseUrl(JudgeProvider.bailianBaseUrl(result));
-    _store.setModel(JudgeProvider.bailian.model!);
-    setState(() {});
+    final confirmed = await showConfirmDialog(
+      context: context,
+      title: const Text('确认百炼正式版费用'),
+      content: const Text(
+        '北京 decision-model 每百万输入 token 0.3 元，调用可能产生费用，额度和账单以百炼云端为准',
+      ),
+    );
+    if (!mounted || !confirmed) return;
+    _save(() {
+      _store.setProvider(JudgeProvider.bailian.name);
+      _store.setBaseUrl(JudgeProvider.bailianBaseUrl(result));
+      _store.setModel(JudgeProvider.bailian.model!);
+    });
   }
 
   Future<void> _editCustomJudge() async {
@@ -505,9 +555,10 @@ class _EndpointSectionState extends State<_EndpointSection> {
       validator: _validateUrl,
     );
     if (!mounted || result == null) return;
-    _store.setProvider(JudgeProvider.custom.name);
-    _store.setBaseUrl(result);
-    setState(() {});
+    _save(() {
+      _store.setProvider(JudgeProvider.custom.name);
+      _store.setBaseUrl(result);
+    });
   }
 
   Future<void> _editCustomOrganize() async {
@@ -520,10 +571,11 @@ class _EndpointSectionState extends State<_EndpointSection> {
       ),
     );
     if (!mounted || result == null) return;
-    _store.setProvider(OrganizeProvider.custom.name);
-    _store.setBaseUrl(result.url);
-    _store.setApiFormat?.call(result.format);
-    setState(() {});
+    _save(() {
+      _store.setProvider(OrganizeProvider.custom.name);
+      _store.setBaseUrl(result.url);
+      _store.setApiFormat?.call(result.format);
+    });
   }
 
   Future<void> _editApiKey() async {
@@ -534,8 +586,7 @@ class _EndpointSectionState extends State<_EndpointSection> {
       obscureText: true,
     );
     if (result == null) return;
-    _store.setApiKey(result);
-    setState(() {});
+    _save(() => _store.setApiKey(result));
   }
 
   Future<void> _editModel() async {
@@ -546,8 +597,7 @@ class _EndpointSectionState extends State<_EndpointSection> {
       validator: (value) => value.isEmpty ? '模型名不能为空' : null,
     );
     if (result == null) return;
-    _store.setModel(result);
-    setState(() {});
+    _save(() => _store.setModel(result));
   }
 
   Future<void> _editProxyType() async {
@@ -584,6 +634,7 @@ class _EndpointSectionState extends State<_EndpointSection> {
   }
 
   Future<void> _testConnection() async {
+    if (_testing) return;
     final error = _validateUrl(_store.getBaseUrl());
     if (error != null) {
       SmartDialog.showToast(error);
@@ -593,6 +644,25 @@ class _EndpointSectionState extends State<_EndpointSection> {
       SmartDialog.showToast('请先填写 API Key');
       return;
     }
+    if (_store.judge &&
+        isRetiredBailianModel(_store.getBaseUrl(), _store.getModel())) {
+      SmartDialog.showToast('百炼预览版已下线，请重新选择百炼');
+      return;
+    }
+    if (_store.getModel().trim().isEmpty) {
+      SmartDialog.showToast('请先填写模型名');
+      return;
+    }
+    final confirmed = await showConfirmDialog(
+      context: context,
+      title: const Text('测试连接可能产生费用'),
+      content: SingleChildScrollView(
+        child: Text(
+          '服务：${Uri.tryParse(_store.getBaseUrl().trim())?.host ?? '未配置'}\n模型：${_store.getModel()}\n测试单独发送一次请求，不计入本机用量，费用以服务商账单为准',
+        ),
+      ),
+    );
+    if (!mounted || !confirmed) return;
     setState(() => _testing = true);
     String message;
     try {

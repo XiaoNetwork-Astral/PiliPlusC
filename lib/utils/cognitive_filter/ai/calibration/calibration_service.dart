@@ -21,6 +21,7 @@ import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:path/path.dart' as path;
 
 /// 一轮整理的结果
@@ -380,7 +381,7 @@ class CalibrationService {
   /// 手动整理不受这个开关影响
   void onSettingsChanged() {
     if (shouldHardStopBackgroundRound(
-      autoEnabled: Pref.cfCalibAuto,
+      autoEnabled: Pref.cfCalibAuto && Pref.cfAiFilterEnabled,
       backgroundRound: _backgroundRound,
       running: _activeRound != null,
     )) {
@@ -560,7 +561,7 @@ class CalibrationService {
         shouldStop: () => llmBudgetReached,
         isCancelled: () =>
             cancelToken.isCancelled ||
-            (background && !Pref.cfCalibAuto) ||
+            (background && (!Pref.cfCalibAuto || !Pref.cfAiFilterEnabled)) ||
             (shouldCancel?.call() ?? false),
         shouldPause: background ? () => _pauseRequested : null,
         outputRetries: Pref.cfLlmOutputRetries,
@@ -568,11 +569,23 @@ class CalibrationService {
       );
       // 题数不够这一轮需要的数量时不出题，已用掉的内容留在池里等下一轮；
       // 用户停手或后台开关关掉时整轮作废，之前归出的题也不再使用
+      final billing = result.abortedBy == LlmErrorKind.billing;
+      if (billing) {
+        Pref.cfCalibAuto = false;
+        if (background) {
+          try {
+            SmartDialog.showToast('整理接口余额不足或额度已用完，已关闭自动整理');
+          } catch (_) {
+            // Notification failures must not discard the billing result.
+          }
+        }
+      }
       final cancelled = result.cancelled;
-      final usable = !cancelled && result.questions.length >= needed;
+      final usable =
+          !cancelled && !billing && result.questions.length >= needed;
       final removedIds = <String>{
         if (usable) ...result.usedIds,
-        ...result.droppedIds,
+        if (!billing) ...result.droppedIds,
       };
       pool.removeIds(removedIds);
       await pool.flush();
@@ -610,7 +623,11 @@ class CalibrationService {
       return RoundOutcome(
         questions: usable ? result.questions : const <CalibrationQuestion>[],
         abortedBy: usable ? null : result.abortedBy,
-        abortMessage: usable ? null : result.abortMessage,
+        abortMessage: usable
+            ? null
+            : (billing
+                  ? '整理接口余额不足或额度已用完，已关闭自动整理：${result.abortMessage ?? ""}'
+                  : result.abortMessage),
       );
     } catch (error) {
       _lastFailedPoolSize = pool.length;
@@ -640,7 +657,7 @@ class CalibrationService {
           return;
         }
         final shouldRun = shouldAutoOrganize(
-          autoEnabled: Pref.cfCalibAuto,
+          autoEnabled: Pref.cfCalibAuto && Pref.cfAiFilterEnabled,
           hasKey: Pref.cfLlmApiKey.trim().isNotEmpty,
           running: _activeRound != null,
           budgetReached: llmBudgetReached,

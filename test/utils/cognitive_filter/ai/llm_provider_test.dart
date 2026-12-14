@@ -105,11 +105,25 @@ void main() {
       expect(OrganizeProvider.custom.format, isNull);
       expect(JudgeProvider.typesafe.baseUrl, contains('typesafe.ai'));
       expect(JudgeProvider.typesafe.model, 'jev-latest');
-      expect(JudgeProvider.bailian.model, 'decision-model-preview');
+      expect(JudgeProvider.bailian.model, 'decision-model');
     });
   });
 
   group('阿里百炼', () {
+    test('识别百炼计价和已下线的预览模型', () {
+      const url = 'https://123.cn-beijing.maas.aliyuncs.com';
+      expect(usesBailianPricing(url), isTrue);
+      expect(
+        usesBailianPricing('https://maas.aliyuncs.com.example.com'),
+        isFalse,
+      );
+      expect(isRetiredBailianModel(url, 'decision-model-preview'), isTrue);
+      expect(isRetiredBailianModel(url, 'decision-model'), isFalse);
+      expect(
+        isRetiredBailianModel('https://example.com', 'decision-model-preview'),
+        isFalse,
+      );
+    });
     test('业务空间 ID 拼出北京地址并可以再取回来', () {
       final url = JudgeProvider.bailianBaseUrl(' 123456 ');
       expect(

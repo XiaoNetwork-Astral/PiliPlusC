@@ -90,6 +90,16 @@ class _CalibrationPageState extends State<CalibrationPage> {
       });
       return;
     }
+    final confirmed = await showConfirmDialog(
+      context: context,
+      title: const Text('开始整理'),
+      content: SingleChildScrollView(
+        child: Text(
+          '将收集的内容发送到 ${Uri.tryParse(Pref.cfLlmBaseUrl)?.host ?? ''} 的 ${Pref.cfLlmModel} 模型，可能产生费用，账单以服务商为准',
+        ),
+      ),
+    );
+    if (!confirmed || !mounted || _phase == _Phase.running) return;
     final token = ++_startToken;
     _manualRoundRunning = true;
     setState(() {

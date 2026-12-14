@@ -85,6 +85,11 @@ typedef SubtitleData = ({bool isData, String id});
 
 class VideoDetailController extends GetxController
     with GetTickerProviderStateMixin, BlockMixin {
+  VideoDetailController({PlPlayerController? restoredPlayer})
+    : plPlayerController =
+          restoredPlayer ??
+          (PlPlayerController.getInstance()..brightness.value = -1);
+
   /// 路由传参
   late final Map args;
   late String bvid;
@@ -137,8 +142,7 @@ class VideoDetailController extends GetxController
   final videoPlayerKey = GlobalKey();
   final childKey = GlobalKey<MiniScaffoldState>();
 
-  final plPlayerController = PlPlayerController.getInstance()
-    ..brightness.value = -1;
+  final PlPlayerController plPlayerController;
   bool get setSystemBrightness => plPlayerController.setSystemBrightness;
   bool get removeSafeArea => plPlayerController.removeSafeArea;
   double get uiScale => plPlayerController.uiScale;
@@ -146,6 +150,73 @@ class VideoDetailController extends GetxController
   late VideoItem firstVideo;
   String? videoUrl;
   String? audioUrl;
+  void Function(VideoDetailController) captureMiniPlayerPlayback() {
+    final playback = (
+      data: data,
+      firstVideo: firstVideo,
+      videoUrl: videoUrl,
+      audioUrl: audioUrl,
+      videoQuality: currentVideoQa.value,
+      audioQuality: currentAudioQa,
+      decoder: isFileSource ? null : currentDecodeFormats,
+      preferCodecs: preferCodecs,
+      volume: volume,
+      rotate: _rotate,
+      languages: languages.value,
+      language: currLang.value,
+      subtitles: subtitles.toList(),
+      subtitleCache: Map<int, SubtitleData>.of(vttSubtitles),
+      subtitleIndex: vttSubtitlesIndex.value,
+      viewPoints: viewPointList.toList(),
+      dmTrend: dmTrend.value,
+      graphVersion: graphVersion,
+      steinEdgeInfo: steinEdgeInfo,
+    );
+
+    return (controller) {
+      final position =
+          controller.plPlayerController.videoPlayerController?.state.position;
+      controller
+        ..data = playback.data
+        ..firstVideo = playback.firstVideo
+        ..videoUrl = playback.videoUrl
+        ..audioUrl = playback.audioUrl
+        ..currentVideoQa.value = playback.videoQuality
+        ..currentAudioQa = playback.audioQuality
+        ..preferCodecs = playback.preferCodecs
+        ..volume = playback.volume
+        .._rotate = playback.rotate
+        ..languages.value = playback.languages
+        ..currLang.value = playback.language
+        ..subtitles.assignAll(playback.subtitles)
+        ..vttSubtitles.addAll(playback.subtitleCache)
+        ..vttSubtitlesIndex.value = playback.subtitleIndex
+        ..viewPointList.assignAll(playback.viewPoints)
+        ..dmTrend.value = playback.dmTrend
+        ..graphVersion = playback.graphVersion
+        ..steinEdgeInfo = playback.steinEdgeInfo
+        ..continuePlayingPart = false
+        ..defaultST = null
+        ..playedTime = position
+        .._autoPlay.value = true
+        ..videoState.value = true;
+      if (playback.decoder case final decoder?) {
+        controller.currentDecodeFormats = decoder;
+      }
+      if (controller.plPlayerController.enableBlock &&
+          !controller.isFileSource) {
+        if (controller.isBlock) {
+          controller.querySponsorBlock(
+            bvid: controller.bvid,
+            cid: controller.cid.value,
+          );
+        } else if (playback.data.clipInfoList case final segments?) {
+          controller.handleSBData(segments);
+        }
+      }
+    };
+  }
+
   Duration? defaultST;
   Duration? playedTime;
   String playedTimePos(bool hasParams) {

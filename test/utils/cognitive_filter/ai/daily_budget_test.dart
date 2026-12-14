@@ -2,6 +2,24 @@ import 'package:PiliPlus/utils/cognitive_filter/ai/daily_budget.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('Bailian uses a separate yuan cap and input rate', () {
+    var saved = const DailyUsage();
+    final budget = DailyUsageBudget(
+      capUsd: () => 0.30,
+      pricePerMillion: 0.30,
+      now: () => DateTime(2026, 1, 1),
+      load: () => saved,
+      save: (usage) => saved = usage,
+    );
+    final first = budget.reserve(1000000);
+    expect(first, isNotNull);
+    expect(budget.costToday, closeTo(0.30, 1e-9));
+    expect(budget.reserve(1), isNull);
+    budget.settle(first!, 500000);
+    expect(budget.costToday, closeTo(0.15, 1e-9));
+    expect(budget.reserve(500000), isNotNull);
+  });
+
   group('DailyUsageBudget', () {
     late DateTime now;
     late DailyUsage stored;
@@ -23,6 +41,24 @@ void main() {
       now = DateTime(2024, 5, 6, 12);
       stored = const DailyUsage(day: '2024-05-06');
       saves = 0;
+    });
+
+    test('reservations count immediately and settle across midnight', () {
+      final budget = DailyUsageBudget(
+        capUsd: () => 0.00003,
+        pricePerMillion: 0.3,
+        now: () => now,
+        load: () => stored,
+        save: (value) => stored = value,
+      );
+      final first = budget.reserve(60)!;
+      expect(budget.reserve(41), isNull);
+      expect(budget.costToday, closeTo(0.000018, 1e-12));
+      now = now.add(const Duration(days: 1));
+      expect(budget.reserve(1), isNull);
+      budget.settle(first, 40);
+      expect(budget.today.inputTokens, 40);
+      expect(budget.reserve(60), isNotNull);
     });
 
     test('跨天时先清零再判断', () {

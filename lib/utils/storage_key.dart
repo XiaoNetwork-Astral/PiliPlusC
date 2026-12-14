@@ -43,6 +43,7 @@ abstract final class SettingBoxKey {
       customCDNUrl = 'customCDNUrl',
       disableAudioCDN = 'disableAudioCDN',
       autoPiP = 'autoPiP',
+      autoMiniPlayerOnBack = 'autoMiniPlayerOnBack',
       enableAutoLongPressSpeed = 'enableAutoLongPressSpeed',
       useRelativeSlide = 'useRelativeSlide',
       sliderDuration = 'sliderOffset',
@@ -296,7 +297,7 @@ abstract final class SettingBoxKey {
 
   /// 认知滤网
   static const String cfRuleFilterEnabled = 'cfRuleFilterEnabled',
-      cfAiFilterEnabled = 'cfAiFilterEnabled',
+      cfAiFilterEnabled = 'cfAiBillingOptIn',
       cfApiBaseUrl = 'cfApiBaseUrl',
       cfApiModel = 'cfApiModel',
       cfApiProvider = 'cfApiProvider',
@@ -307,6 +308,9 @@ abstract final class SettingBoxKey {
       cfCategoryOverrides = 'cfCategoryOverrides',
       cfCustomCategories = 'cfCustomCategories',
       cfAiDailyCapUsd = 'cfAiDailyCapUsd',
+      cfBailianDailyCapCny = 'cfBailianDailyCapCny',
+      cfBailianUsageDay = 'cfBailianUsageDay',
+      cfBailianUsageInputTokens = 'cfBailianUsageInputTokens',
       cfAiSurfaces = 'cfAiSurfaces',
       cfAiUsageDay = 'cfAiUsageDay',
       cfAiUsageInputTokens = 'cfAiUsageInputTokens',
@@ -330,7 +334,7 @@ abstract final class SettingBoxKey {
       cfLlmUsageDay = 'cfLlmUsageDay',
       cfLlmUsageInputTokens = 'cfLlmUsageInputTokens',
       cfLlmUsageOutputTokens = 'cfLlmUsageOutputTokens',
-      cfCalibAuto = 'cfCalibAuto',
+      cfCalibAuto = 'cfCalibBillingOptIn',
       cfCalibPoolCap = 'cfCalibPoolCap',
       cfCalibBankCap = 'cfCalibBankCap',
       cfGuardRules = 'cfGuardRules';

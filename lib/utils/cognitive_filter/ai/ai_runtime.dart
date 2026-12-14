@@ -126,6 +126,8 @@ class AiFilterRuntime {
   bool deferredWhileFullscreen = false;
 
   JudgeService? _service;
+  int? _serviceSession;
+  DailyUsageBudget? _bailianBudget;
   JudgeCache? _cache;
   JudgeHistory? _history;
   FileTextStore? _historyStore;
@@ -162,19 +164,24 @@ class AiFilterRuntime {
         load: _loadUsage,
         save: _saveUsage,
       );
-      final service = JudgeService(
-        transport: _transport,
-        model: Pref.cfApiModel,
-        cache: cache,
-        budget: budget,
-        questionLimit: () => judgeQuestionLimitForUrl(Pref.cfApiBaseUrl),
+      _bailianBudget = DailyUsageBudget(
+        capUsd: () => Pref.cfBailianDailyCapCny,
+        pricePerMillion: 0.3,
+        now: DateTime.now,
+        load: () => DailyUsage(
+          day: Pref.cfBailianUsageDay,
+          inputTokens: Pref.cfBailianUsageInputTokens,
+        ),
+        save: (usage) {
+          Pref.cfBailianUsageDay = usage.day;
+          Pref.cfBailianUsageInputTokens = usage.inputTokens;
+        },
       );
 
       _cache = cache;
       _history = history;
       _historyStore = historyStore;
       _budget = budget;
-      _service = service;
       unawaited(CalibrationService.instance.init());
       WidgetsBinding.instance.addObserver(_FlushOnPause());
     } catch (_) {
@@ -183,7 +190,32 @@ class AiFilterRuntime {
       _history = null;
       _historyStore = null;
       _budget = null;
+      _bailianBudget = null;
     }
+  }
+
+  // Queued batches cannot cross a switch of endpoint, key or billing consent.
+  JudgeService _currentService() {
+    final session = Pref.judgeSession;
+    final current = _service;
+    if (current != null && _serviceSession == session) return current;
+    final url = Pref.cfApiBaseUrl;
+    final model = Pref.cfApiModel;
+    final service = JudgeService(
+      transport: _transport,
+      model: model,
+      cache: _cache!,
+      budget: usesBailianPricing(url) ? _bailianBudget! : _budget!,
+      questionLimit: () => judgeQuestionLimitForUrl(url),
+      canSend: () => session == Pref.judgeSession && Pref.cfAiFilterEnabled,
+      onBillingFailure: () {
+        if (session != Pref.judgeSession) return;
+        Pref.cfAiFilterEnabled = false;
+        CalibrationService.instance.onSettingsChanged();
+      },
+    );
+    _serviceSession = session;
+    return _service = service;
   }
 
   /// 每次请求都重新读取接口设置，用户改完立即生效
@@ -210,7 +242,7 @@ class AiFilterRuntime {
 
   /// 开关、Key 与至少一个启用类别都满足时才算激活
   bool get active {
-    if (_service == null) {
+    if (_cache == null || _budget == null || _bailianBudget == null) {
       return false;
     }
     if (!Pref.cfAiFilterEnabled) {
@@ -267,10 +299,7 @@ class AiFilterRuntime {
       if (!isActiveFor(surface)) {
         return null;
       }
-      final service = _service;
-      if (service == null) {
-        return null;
-      }
+      final service = _currentService();
       final whitelist = AiWhitelist.instance;
       final pending = <JudgeItem>[];
       final whitelisted = <String>{};
@@ -553,6 +582,7 @@ class AiFilterRuntime {
   }
 
   double get usdToday => _budget?.usdToday ?? 0;
+  double get bailianCnyToday => _bailianBudget?.costToday ?? 0;
 
   void resetBreaker() {
     _service?.resetBreaker();

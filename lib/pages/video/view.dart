@@ -71,8 +71,10 @@ import 'package:PiliPlus/utils/mobile_observer.dart';
 import 'package:PiliPlus/utils/num_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
+import 'package:PiliPlus/utils/reply_scheme_helper.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/theme_utils.dart';
 import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, clampDouble;
@@ -91,11 +93,13 @@ class VideoDetailPageV extends StatefulWidget {
 
 class _VideoDetailPageVState extends State<VideoDetailPageV>
     with RouteAware, RouteAwareMixin, WidgetsBindingObserver {
+  static const _miniPlayerRestoreKey = 'miniPlayerRestore';
   final heroTag = Get.arguments['heroTag'];
 
   late final VideoDetailController videoDetailController;
   late final VideoReplyController _videoReplyController;
   PlPlayerController? plPlayerController;
+  bool _handedOffToMiniPlayer = false;
 
   /// 全屏状态监听：退出全屏后补判全屏期间被 AI 暂缓的评论与相关视频
   Worker? _fullScreenWorker;
@@ -164,7 +168,23 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   void initState() {
     super.initState();
 
-    videoDetailController = Get.put(VideoDetailController(), tag: heroTag);
+    final arguments = Get.arguments as Map;
+    final restore =
+        arguments[_miniPlayerRestoreKey]
+            as ({
+              MiniPlayerSession session,
+              void Function(VideoDetailController) apply,
+            })?;
+    final restoredPlayer = restore == null
+        ? null
+        : PlPlayerController.takeMiniPlayer(restore.session);
+    if (restore != null) arguments.remove(_miniPlayerRestoreKey);
+    if (restoredPlayer != null) arguments.remove('progress');
+    videoDetailController = Get.put(
+      VideoDetailController(restoredPlayer: restoredPlayer),
+      tag: heroTag,
+    );
+    if (restoredPlayer != null) restore!.apply(videoDetailController);
 
     introController = _initIntroCtr();
 
@@ -186,7 +206,15 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       );
     }
 
-    videoSourceInit();
+    videoSourceInit(restored: restoredPlayer != null);
+
+    if (restoredPlayer != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ModalRoute.isCurrentOf(context) == true) {
+          restoredPlayer.restoreAutoPip();
+        }
+      });
+    }
 
     addObserverMobile(this);
   }
@@ -215,8 +243,10 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   }
 
   // 获取视频资源，初始化播放器
-  void videoSourceInit() {
-    videoDetailController.queryVideoUrl(autoFullScreenFlag: true);
+  void videoSourceInit({required bool restored}) {
+    if (!restored) {
+      videoDetailController.queryVideoUrl(autoFullScreenFlag: true);
+    }
     if (videoDetailController.autoPlay) {
       plPlayerController = videoDetailController.plPlayerController;
       plPlayerController!
@@ -411,7 +441,8 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       showSystemBar();
     }
 
-    if (!videoDetailController.plPlayerController.isCloseAll) {
+    if (!_handedOffToMiniPlayer &&
+        !videoDetailController.plPlayerController.isCloseAll) {
       videoPlayerServiceHandler?.onVideoDetailDispose(heroTag);
       if (plPlayerController != null) {
         videoDetailController.makeHeartBeat();
@@ -425,6 +456,93 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     playerFocusNode.dispose();
     tabContentFocusNode.dispose();
     super.dispose();
+  }
+
+  void _onPopInvokedWithResult(bool didPop, Object? result) {
+    final detail = videoDetailController;
+    final player = plPlayerController;
+    final route = ModalRoute.of(context);
+    if (didPop &&
+        isShowing &&
+        !_handedOffToMiniPlayer &&
+        Pref.autoMiniPlayerOnBack &&
+        detail.videoState.value &&
+        !detail.isQuerying &&
+        player?.canEnterMiniPlayer == true &&
+        player!.cid == detail.cid.value &&
+        route != null) {
+      final cid = detail.cid.value;
+      final tag = detail.heroTag;
+      final title = introController.videoDetail.value.title;
+      final arguments =
+          <dynamic, dynamic>{
+              ...detail.args,
+              'aid': detail.aid,
+              'bvid': detail.bvid,
+              'cid': cid,
+              'epId': detail.epId,
+              'seasonId': detail.seasonId,
+              'pgcType': detail.pgcType,
+              'cover': detail.cover.value,
+              'title': title,
+              'isVertical': detail.isVertical.value,
+              'viewLater': introController.hasLater.value,
+            }
+            ..remove(rootRpIdKey)
+            ..remove(secondRpIdKey);
+      if (detail.isFileSource) {
+        arguments['entry'] = detail.entry;
+      } else if (!detail.isUgc) {
+        arguments
+          ..['pgcItem'] = pgcIntroController.pgcItem
+          ..['seasonId'] = pgcIntroController.seasonId;
+        if (pgcIntroController.episodeType == PgcEpisodeType.section) {
+          arguments['sectionIndex'] = pgcIntroController.sectionIndex;
+        } else {
+          arguments.remove('sectionIndex');
+        }
+      }
+      final apply = detail.captureMiniPlayerPlayback();
+      final watchProgress = detail.isFileSource ? detail.watchProgress : null;
+      final totalDuration = detail.data.timeLength;
+
+      _handedOffToMiniPlayer = true;
+      final currentPosition = player.videoPlayerController?.state.position;
+      if (currentPosition != null) detail.playedTime = currentPosition;
+      detail.makeHeartBeat();
+      player
+        ..removeStatusLister(playerListener)
+        ..removePositionListener(positionListener)
+        ..enterMiniPlayer(
+          afterDetailTransition: route.completed,
+          openDetail: (session) => PageUtils.toDupNamed<void>(
+            '/videoV',
+            arguments: {
+              ...arguments,
+              'progress': player.positionInMilliseconds,
+              _miniPlayerRestoreKey: (session: session, apply: apply),
+            },
+          ),
+          onCompleted: () {
+            if (shutdownTimerService.isWaiting) {
+              shutdownTimerService.handleWaiting();
+            }
+          },
+          onClose: () {
+            if (watchProgress != null) {
+              final position = player.playerStatus.isCompleted
+                  ? totalDuration ?? player.positionInMilliseconds
+                  : player.positionInMilliseconds;
+              watchProgress.put(cid.toString(), position);
+            }
+            videoPlayerServiceHandler?.onVideoDetailDispose(tag);
+          },
+        );
+      return;
+    }
+    if (!_handedOffToMiniPlayer) {
+      detail.plPlayerController.onPopInvokedWithResult(didPop, result);
+    }
   }
 
   @override
@@ -464,13 +582,16 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       return;
     }
 
+    final closingMiniPlayer = PlPlayerController.closeMiniPlayer();
+
     isShowing = true;
 
     addObserverMobile(this);
 
     plPlayerController?.isLive = false;
 
-    if (videoDetailController.plPlayerController.playerStatus.isPlaying &&
+    if (closingMiniPlayer == null &&
+        videoDetailController.plPlayerController.playerStatus.isPlaying &&
         videoDetailController.playerStatus != PlayerStatus.playing) {
       videoDetailController.plPlayerController.pause();
     }
@@ -1308,8 +1429,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         !isFullScreen &&
         !videoDetailController.plPlayerController.isDesktopPip &&
         (videoDetailController.horizontalScreen || isPortrait),
-    onPopInvokedWithResult:
-        videoDetailController.plPlayerController.onPopInvokedWithResult,
+    onPopInvokedWithResult: _onPopInvokedWithResult,
     child: Obx(
       () =>
           !videoDetailController.videoState.value ||
